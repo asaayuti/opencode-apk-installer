@@ -1,0 +1,36 @@
+{
+  "name": "opencode-device-installer",
+  "version": "0.1.0",
+  "description": "OpenCode Desktop plugin: pick a phone, Waydroid, or Android Emulator, mirror its screen in a side panel, and send an APK install prompt to the session from a composer pill.",
+  "type": "commonjs",
+  "license": "MIT",
+  "author": "Ahmad Sayuti",
+  "exports": {
+    "./gui-experimental": "./plugin.toml"
+  },
+  "files": [
+    "plugin.toml",
+    "init.js",
+    "lib",
+    "icons",
+    "locales",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "check": "node scripts/check-syntax.js && node --test tests/*.test.js"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "android",
+    "adb",
+    "waydroid",
+    "emulator",
+    "apk"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

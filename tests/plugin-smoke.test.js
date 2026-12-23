@@ -1,0 +1,413 @@
+"use strict";
+
+// Smoke test: loads init.js with mocked host services/@opencode modules, renders
+// the panel and pill popover, and checks the install prompt request.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+
+const EN = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "locales", "en.json"), "utf8"));
+
+function translate(key, vars) {
+  let value = typeof EN[key] === "string" ? EN[key] : key;
+  if (vars && typeof vars === "object") {
+    value = value.replace(/\{\{(\w+)\}\}/g, (_, name) => (vars[name] === undefined ? "" : String(vars[name])));
+  }
+  return value;
+}
+
+function createSignal() {
+  let version = 0;
+  const callbacks = new Set();
+  return {
+    Fire(...args) {
+      version += 1;
+      for (const cb of Array.from(callbacks)) cb(...args);
+    },
+    Version() {
+      return version;
+    },
+    Connect(cb) {
+      callbacks.add(cb);
+      return {
+        Disconnect() {
+          callbacks.delete(cb);
+        },
+      };
+    },
+  };
+}
+
+function createStore(initial) {
+  const state = { value: initial };
+  return {
+    Get() {
+      return state.value;
+    },
+    Set(value) {
+      state.value = value;
+    },
+  };
+}
+
+function collectTexts(node, out) {
+  if (Array.isArray(node)) {
+    for (const item of node) collectTexts(item, out);
+    return out;
+  }
+  if (!node || typeof node !== "object") return out;
+  if (node.kind === "text" && node.args && typeof node.args[0] === "string") out.push(node.args[0]);
+  if (node.args) {
+    for (const arg of node.args) collectTexts(arg, out);
+  }
+  return out;
+}
+
+function findNodes(node, predicate, out) {
+  if (Array.isArray(node)) {
+    for (const item of node) findNodes(item, predicate, out);
+    return out;
+  }
+  if (!node || typeof node !== "object") return out;
+  if (node.kind && node.args) {
+    if (predicate(node)) out.push(node);
+    for (const arg of node.args) findNodes(arg, predicate, out);
+  }
+  return out;
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+test("plugin registers panel, composer pill, titlebar, commands and sends the install prompt", async (t) => {
+  const registered = { panels: [], pills: [], commands: [], titlebar: [], menu: [] };
+  const toasts = [];
+  const requestAsyncCalls = [];
+  const imageCalls = { fromEncoded: 0, released: 0 };
+  const composer = { setText: null, focused: 0 };
+  const disposing = createSignal();
+  let imageCounter = 0;
+
+  // Simulated 15 ms host frame wait, regardless of requested seconds, so tests run fast.
+  globalThis.task = {
+    spawn(fn) {
+      Promise.resolve()
+        .then(fn)
+        .catch(() => {});
+      return {};
+    },
+    wait() {
+      return new Promise((resolve) => setTimeout(resolve, 15));
+    },
+    delay(_seconds, fn) {
+      return setTimeout(fn, 10);
+    },
+    cancel(handle) {
+      clearTimeout(handle);
+    },
+  };
+
+  const ui = new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === "hex") return (value) => value;
+        if (typeof prop !== "string") return undefined;
+        return (...args) => ({ kind: prop, args });
+      },
+    }
+  );
+
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "@opencode/plugin") {
+      return {
+        defineWindow(setup) {
+          return { setup };
+        },
+      };
+    }
+    if (request === "@opencode/ui") return ui;
+    return originalLoad.apply(this, arguments);
+  };
+
+  const ADB_TEXT = [
+    "List of devices attached",
+    "192.168.240.112:5555   device product:lineage_waydroid_x86_64 model:WayDroid_x86_64_Device device:waydroid_x86_64 transport_id:4",
+    "adb-ABC123-XYZ._adb-tls-connect._tcp device product:serenity_p_id model:25028PC03G device:serenity transport_id:1",
+    "emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:2",
+  ].join("\n");
+
+  const PROBE_STDOUT = [
+    "HOME\t/home/tester",
+    "TOOL_adb\t/usr/bin/adb",
+    "TOOL_emulator\t/home/tester/Android/Sdk/emulator/emulator",
+    "TOOL_ffmpeg\t/usr/bin/ffmpeg",
+    "TOOL_wd\t/home/tester/.local/bin/wd",
+    "TOOL_waydroid\t/usr/bin/waydroid",
+    "TOOL_find\t/usr/bin/find",
+    "TOOL_sh\t/bin/sh",
+  ].join("\n");
+
+  const fakeProcess = {
+    async RunAsync(spec) {
+      if (spec.program === "/bin/sh") {
+        return { ok: true, code: 0, stdout: PROBE_STDOUT, stderr: "", timedOut: false };
+      }
+      if (spec.program === "/usr/bin/adb" && spec.args[0] === "devices") {
+        return { ok: true, code: 0, stdout: ADB_TEXT, stderr: "", timedOut: false };
+      }
+      if (spec.program.endsWith("/emulator/emulator") && spec.args[0] === "-list-avds") {
+        return { ok: true, code: 0, stdout: "Medium_Phone\nPixel_6_API36\n", stderr: "", timedOut: false };
+      }
+      if (spec.program === "/usr/bin/adb" && spec.args[0] === "-s" && spec.args[2] === "emu") {
+        return { ok: true, code: 0, stdout: spec.args[3] === "avd" && spec.args[4] === "name" ? "Pixel_6_API36\n" : "", stderr: "" };
+      }
+      if (spec.program === "/home/tester/.local/bin/wd" && spec.args.includes("waydroid") && spec.args.includes("status")) {
+        return {
+          ok: true,
+          code: 0,
+          stdout: "Session:\tRUNNING\nContainer:\tRUNNING\nVendor type:\tMAINLINE\nIP address:\t192.168.240.112",
+          stderr: "",
+        };
+      }
+      if (spec.program === "/usr/bin/find") {
+        return {
+          ok: true,
+          code: 0,
+          stdout: [
+            "1700000500\t2400\t/tmp/work/app/build/outputs/apk/debug/app-debug.apk",
+            "1700000000\t1200\t/tmp/work/app/build/outputs/apk/release/app-release.apk",
+          ].join("\n"),
+          stderr: "",
+        };
+      }
+      // Capture polling and anything else: fail quickly so the poll loop backs off.
+      return { ok: false, code: 1, stdout: "", stderr: "fake failure", stdoutBytes: new Uint8Array(0), timedOut: false };
+    },
+    Spawn() {
+      return {
+        Kill() {},
+        Running() {
+          return true;
+        },
+        WaitAsync() {
+          return new Promise(() => {});
+        },
+        Exited: createSignal(),
+        OutputBytes: createSignal(),
+      };
+    },
+  };
+
+  const services = {
+    I18n: { T: translate, Locale: () => ({ id: "en" }) },
+    Server: {
+      async RequestAsync(method, url, body) {
+        requestAsyncCalls.push({ method, url, body });
+        return { ok: true, status: 200, json: {}, text: "" };
+      },
+      EncodeUri(value) {
+        return encodeURIComponent(value);
+      },
+    },
+    Sessions: {
+      Routed: () => ({ id: "ses_test", directory: "/tmp/work" }),
+    },
+    Store: {
+      Value(name, initial) {
+        return createStore(initial);
+      },
+      SessionValue(name, initial) {
+        return createStore(initial);
+      },
+    },
+    Toast: {
+      Info(title, description) {
+        toasts.push({ kind: "info", title, description });
+      },
+      Success(title, description) {
+        toasts.push({ kind: "success", title, description });
+      },
+      Error(title, description) {
+        toasts.push({ kind: "error", title, description });
+      },
+      Show(spec) {
+        toasts.push({ kind: "show", spec });
+      },
+    },
+    Dialog: {
+      async ConfirmAsync() {
+        return true;
+      },
+      Open() {},
+      Close() {},
+    },
+    Layout: {
+      PanelState() {
+        return "visible";
+      },
+      TogglePanel() {},
+      OpenPanel() {},
+      ClosePanel() {},
+      OpenSettings() {},
+      OpenDraft() {},
+    },
+    App: { Locale: () => "en" },
+    System: { CopyText() {} },
+    Composer: {
+      Active: () => true,
+      SetText(value) {
+        composer.setText = value;
+      },
+      Focus() {
+        composer.focused += 1;
+      },
+    },
+    Images: {
+      FromEncoded() {
+        imageCalls.fromEncoded += 1;
+        imageCounter += 1;
+        return "img-" + imageCounter;
+      },
+      Release() {
+        imageCalls.released += 1;
+      },
+      State() {
+        return { status: "loaded" };
+      },
+    },
+    Popover: {
+      Close() {},
+    },
+    Process: fakeProcess,
+  };
+
+  const ctx = {
+    id: "device-installer",
+    options: {},
+    Disposing: disposing,
+    GetService(name) {
+      if (name in services) return services[name];
+      throw new Error("Unknown service " + name);
+    },
+    CreateSignal: createSignal,
+    AddPanel(spec) {
+      registered.panels.push(spec);
+      return { Withdraw() {} };
+    },
+    AddComposerPill(spec) {
+      registered.pills.push(spec);
+      return { Withdraw() {} };
+    },
+    AddCommand(spec) {
+      registered.commands.push(spec);
+      return { Withdraw() {} };
+    },
+    AddTitlebarItem(spec) {
+      registered.titlebar.push(spec);
+      return { Withdraw() {} };
+    },
+    AddMenuItem(spec) {
+      registered.menu.push(spec);
+      return { Withdraw() {} };
+    },
+  };
+
+  const plugin = require("../init.js");
+  Module._load = originalLoad;
+  t.after(() => {
+    disposing.Fire();
+    delete globalThis.task;
+  });
+
+  assert.equal(typeof plugin.setup, "function");
+  plugin.setup(ctx);
+
+  assert.equal(registered.panels.length, 1);
+  assert.equal(registered.panels[0].id, "main");
+  assert.equal(registered.panels[0].icon, "device");
+  assert.equal(registered.pills.length, 1);
+  assert.equal(registered.pills[0].id, "install");
+  assert.equal(registered.titlebar.length, 1);
+  assert.deepEqual(registered.commands.map((c) => c.id).sort(), ["install", "open"]);
+  assert.equal(registered.menu.length, 1);
+  assert.equal(registered.menu[0].menu, "session.panel");
+
+  const view = {
+    Memo(_key, _version, build) {
+      return build();
+    },
+    Handler(fn) {
+      return fn;
+    },
+  };
+  const props = { sessionId: "ses_test", directory: "/tmp/work", width: 440, height: 760, active: true };
+
+  // First render starts discovery; wait for the background refresh to land.
+  registered.panels[0].render(view, props);
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  const panelTree = registered.panels[0].render(view, props);
+  const panelTexts = collectTexts(panelTree, []);
+  assert.ok(panelTexts.includes("Phones"), "phone group missing: " + JSON.stringify(panelTexts.slice(0, 20)));
+  assert.ok(panelTexts.includes("Android Emulator (AVD)"));
+  assert.ok(panelTexts.includes("Waydroid"));
+  assert.ok(panelTexts.includes("25028PC03G"), "wireless phone missing");
+  assert.ok(panelTexts.includes("Pixel_6_API36"), "running AVD missing");
+  assert.ok(panelTexts.includes("Medium_Phone"), "stopped AVD missing");
+  assert.ok(panelTexts.includes("APK in workspace"));
+  assert.ok(panelTexts.includes("app-debug.apk"));
+
+  // Pill label uses the selected default target (running Waydroid).
+  const pillView = registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/work" });
+  assert.equal(pillView.label, "Install → Waydroid");
+  assert.equal(pillView.icon, "waydroid");
+
+  // Pill popover renders targets, APK and an enabled send button.
+  const menuTree = registered.pills[0].renderMenu(view, props);
+  const menuTexts = collectTexts(menuTree, []);
+  assert.ok(menuTexts.includes("Install APK via prompt"));
+  assert.ok(menuTexts.includes("Waydroid"));
+  assert.ok(menuTexts.includes("APK: app-debug.apk"));
+  const menuSend = findNodes(menuTree, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "pill-send", []);
+  assert.equal(menuSend.length, 1);
+  assert.equal(menuSend[0].args[0].disabled, false);
+
+  // Click panel primary button -> POST /api/session/:id/prompt with Waydroid wd prompt.
+  const sendButtons = findNodes(panelTree, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "send-install-prompt", []);
+  assert.equal(sendButtons.length, 1);
+  assert.equal(sendButtons[0].args[0].disabled, false);
+  assert.equal(sendButtons[0].args[0].text, "Send install prompt");
+  await sendButtons[0].args[0].onPress({});
+  assert.equal(requestAsyncCalls.length, 1);
+  assert.equal(requestAsyncCalls[0].method, "POST");
+  assert.equal(requestAsyncCalls[0].url, "/api/session/ses_test/prompt");
+  assert.match(requestAsyncCalls[0].body.text, /~\/\.local\/bin\/wd --timeout 60 adb -s 192\.168\.240\.112:5555 install -r -t/);
+  assert.match(requestAsyncCalls[0].body.text, /\/tmp\/work\/app\/build\/outputs\/apk\/debug\/app-debug\.apk/);
+  assert.ok(toasts.some((item) => item.kind === "success"));
+  assert.equal(composer.setText, null);
+
+  // Selecting a phone row updates the selection in the store (not persisted in this mock view yet).
+  const phoneRow = findNodes(panelTree, (n) => n.kind === "row" && n.args[0] && n.args[0].key === "device-serial:adb-ABC123-XYZ._adb-tls-connect._tcp", []);
+  assert.equal(phoneRow.length, 1);
+  phoneRow[0].args[0].onPress({});
+  const pillAfter = registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/work" });
+  assert.equal(pillAfter.label, "Install → 25028PC03G");
+  assert.equal(pillAfter.icon, "device");
+
+  // Copy prompt action uses System.CopyText (smoke: no throw).
+  const copyButtons = findNodes(panelTree, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "copy-prompt", []);
+  assert.equal(copyButtons.length, 1);
+
+  // Let any capture loop notice disposal, then confirm no uncaught work fails.
+  disposing.Fire();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+});

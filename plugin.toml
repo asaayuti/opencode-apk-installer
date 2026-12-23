@@ -1,0 +1,13 @@
+id = "device-installer"
+name = "Device Installer"
+version = "0.1.0"
+contract = "1.21"
+entry = "init.js"
+description = "Pick a phone, Waydroid, or Android Emulator, mirror its screen in the side panel, and send an APK install prompt to the session from the composer."
+license = "MIT"
+authors = ["Ahmad Sayuti"]
+capabilities = ["process", "server-write"]
+
+[[stores]]
+name = "selection"
+scope = "global"
