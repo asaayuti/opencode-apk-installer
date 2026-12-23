@@ -42,7 +42,6 @@ const PROBE = {
     "HOME\t/home/tester",
     "TOOL_adb\t/usr/bin/adb",
     "TOOL_emulator\t/home/tester/Android/Sdk/emulator/emulator",
-    "TOOL_ffmpeg\t/usr/bin/ffmpeg",
     "TOOL_wd\t/home/tester/.local/bin/wd",
     "TOOL_waydroid\t/usr/bin/waydroid",
     "TOOL_find\t/usr/bin/find",
@@ -86,12 +85,6 @@ test("waydroid operations go through wd and start releases the lock fd", async (
   assert.match(script, /nohup \/usr\/bin\/waydroid session start/);
   assert.match(script, /9>&-/);
   assert.match(script, /&$/);
-
-  await tools.screencapPng("192.168.240.112:5555", true);
-  const capCall = fake.calls.find((c) => c.encoding === "bytes");
-  assert.ok(capCall);
-  assert.equal(capCall.program, "/home/tester/.local/bin/wd");
-  assert.deepEqual(capCall.args, ["--timeout", "2", "/usr/bin/adb", "-s", "192.168.240.112:5555", "exec-out", "screencap", "-p"]);
 });
 
 test("startAvd spawns a visible emulator window with SDK env and rejects bad names", async () => {

@@ -1,6 +1,6 @@
 // Device Installer: OpenCode Desktop GUI plugin (contract 1.21).
-// Composer pill + side panel that picks a phone, Waydroid, or Android Emulator,
-// mirrors the device screen, and sends an APK install prompt to the session.
+// Composer pill + side panel that picks a phone, Waydroid, or Android Emulator
+// and sends an APK install prompt to the session.
 
 "use strict";
 
@@ -20,7 +20,6 @@ module.exports = plugin.defineWindow((ctx) => {
   const App = ctx.GetService("App");
   const System = ctx.GetService("System");
   const Composer = ctx.GetService("Composer");
-  const Images = ctx.GetService("Images");
   const Popover = ctx.GetService("Popover");
   let Process = null;
   try {
@@ -46,7 +45,6 @@ module.exports = plugin.defineWindow((ctx) => {
     App,
     System,
     Composer,
-    Images,
     Popover,
     changed,
     tools: createTools(Process),
@@ -120,22 +118,11 @@ module.exports = plugin.defineWindow((ctx) => {
     render(view, props) {
       const directory = props && props.directory ? props.directory : "";
       env.state.notePanel(directory);
-      const internal = env.state.state;
-      let imageStatus = "";
-      if (internal.screen.image && Images && typeof Images.State === "function") {
-        try {
-          imageStatus = Images.State(internal.screen.image).status;
-        } catch {
-          imageStatus = "";
-        }
-      }
       const version = [
         changed.Version(),
         directory,
         props && props.width ? props.width : "",
-        props && props.height ? props.height : "",
         render.localeVersion(I18n),
-        imageStatus,
       ].join("|");
       return view.Memo("device-installer-panel", version, () => render.renderPanel(env, view, props));
     },

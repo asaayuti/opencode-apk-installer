@@ -91,10 +91,8 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
   const registered = { panels: [], pills: [], commands: [], titlebar: [], menu: [] };
   const toasts = [];
   const requestAsyncCalls = [];
-  const imageCalls = { fromEncoded: 0, released: 0 };
   const composer = { setText: null, focused: 0 };
   const disposing = createSignal();
-  let imageCounter = 0;
 
   // Simulated 15 ms host frame wait, regardless of requested seconds, so tests run fast.
   globalThis.task = {
@@ -150,7 +148,6 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
     "HOME\t/home/tester",
     "TOOL_adb\t/usr/bin/adb",
     "TOOL_emulator\t/home/tester/Android/Sdk/emulator/emulator",
-    "TOOL_ffmpeg\t/usr/bin/ffmpeg",
     "TOOL_wd\t/home/tester/.local/bin/wd",
     "TOOL_waydroid\t/usr/bin/waydroid",
     "TOOL_find\t/usr/bin/find",
@@ -272,19 +269,6 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
         composer.focused += 1;
       },
     },
-    Images: {
-      FromEncoded() {
-        imageCalls.fromEncoded += 1;
-        imageCounter += 1;
-        return "img-" + imageCounter;
-      },
-      Release() {
-        imageCalls.released += 1;
-      },
-      State() {
-        return { status: "loaded" };
-      },
-    },
     Popover: {
       Close() {},
     },
@@ -365,6 +349,8 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
   assert.ok(panelTexts.includes("Medium_Phone"), "stopped AVD missing");
   assert.ok(panelTexts.includes("APK in workspace"));
   assert.ok(panelTexts.includes("app-debug.apk"));
+  assert.equal(findNodes(panelTree, (n) => n.kind === "image", []).length, 0, "panel must not render a screen preview image");
+  assert.equal(panelTexts.includes("Device screen"), false);
 
   // Pill label uses the selected default target (running Waydroid).
   const pillView = registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/work" });
@@ -407,7 +393,7 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
   const copyButtons = findNodes(panelTree, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "copy-prompt", []);
   assert.equal(copyButtons.length, 1);
 
-  // Let any capture loop notice disposal, then confirm no uncaught work fails.
+  // Dispose cleanly so the background polling loop stops.
   disposing.Fire();
   await new Promise((resolve) => setTimeout(resolve, 40));
 });

@@ -7,9 +7,9 @@ Plugin GUI (contract 1.21) untuk OpenCode Desktop yang membantu memasang APK ke 
   - daftar **HP** dari ADB (USB / ADB nirkabel / mDNS),
   - daftar **Android Emulator (AVD)** — yang sedang jalan maupun yang masih mati (bisa dinyalakan dari panel, dengan jendela emulator terlihat, tanpa `-no-window`),
   - **Waydroid** — status sesi/container via `wd`, tombol nyalakan/hubungkan ADB,
-  - **layar langsung** perangkat terpilih di dalam panel: stream H.264 `screenrecord` + `ffmpeg` untuk HP/emulator, fallback screenshot PNG, dan polling `screencap` lewat `wd` untuk Waydroid,
-  - daftar **APK di workspace** (terbaru otomatis terpilih, bisa diganti),
+  - **daftar APK di workspace** (terbaru otomatis terpilih, bisa diganti),
   - tombol **Kirim prompt instal** + **Salin prompt**.
+- Panel tidak menampilkan preview layar perangkat; panel hanya berisi pemilih target, status perangkat, aksi lifecycle, daftar APK, dan aksi kirim prompt.
 
 Prompt yang dikirim sudah menyebut APK, target, serial, dan aturan khusus: untuk Waydroid semua perintah ADB wajib lewat `~/.local/bin/wd` (lock global) dan tidak boleh menghentikan sesi; untuk emulator tidak boleh headless.
 
@@ -30,25 +30,24 @@ Alternatif lewat konfigurasi: tambahkan `"/home/sayuti/Documents/projects/openco
 
 1. Buka sesi di folder proyek Android (atau folder yang berisi file `.apk`).
 2. Klik pill **Instal → ...** di atas composer, pilih perangkat/emulator di popover, lalu **Kirim prompt instal**.
-   Atau buka panel **Perangkat** (`/devices`) untuk memilih target, melihat layar, mengganti APK, lalu klik tombol yang sama.
+   Atau buka panel **Perangkat** (`/devices`) untuk memilih target, menyalakan/menghentikan emulator, mengganti APK, lalu klik tombol yang sama.
 3. Bila ada sesi aktif, plugin `POST /api/session/<id>/prompt` dengan teks prompt (agent langsung mulai). Bila masih di draft tanpa sesi, prompt ditaruh di composer dan fokus, siap dijalankan dengan Enter.
 
 Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan setelah plugin reload.
 
 ## Perilaku & batasan
 
-- **Waydroid**: semua perintah ke serial Waydroid lewat `~/.local/bin/wd` (`wd waydroid status`, `wd adb -s <serial> exec-out screencap -p`). Preview memakai lock per gambar singkat (`--timeout 2`) supaya tidak menahan lock lama; saat lock dipakai sesi lain panel menampilkan *Menunggu lock Waydroid…*. Menyalakan sesi memakai `wd --timeout 5 sh -c 'nohup waydroid session start … 9>&- &'` agar lock dilepas saat `wd` selesai. Tidak ada tombol stop sesi Waydroid.
+- **Waydroid**: semua perintah ke serial Waydroid lewat `~/.local/bin/wd` (`wd waydroid status`, `wd adb connect`, dll). Menyalakan sesi memakai `wd --timeout 5 sh -c 'nohup waydroid session start … 9>&- &'` agar lock dilepas saat `wd` selesai. Tidak ada tombol stop sesi Waydroid.
 - **Android Emulator**: daftar AVD dari `emulator -list-avds`; menyalakan AVD menjalankan `emulator -avd <nama> -gpu auto` (detached, jendela terlihat). Menghentikan AVD memakai `adb -s <serial> emu kill` setelah dialog konfirmasi.
 - **HP fisik**: hanya dibaca dari `adb devices -l`; plugin tidak pernah mengirim input ke HP. Pemasangan APK terjadi lewat prompt yang dikirim ke agent, mengikuti izin/permission session.
-- **Layar**: HP/emulator memakai `adb -s <serial> exec-out screenrecord --output-format=h264` → `ffmpeg` (mpjpeg) → `Images.FromEncoded`; jika gagal, fallback ke `screencap -p` berkala. Waydroid selalu polling PNG lewat `wd`.
-- Capture hanya berjalan saat panel terlihat (heartbeat 1 detik selama panel di-render; berhenti ~8 detik setelah panel tidak terlihat).
+- Daftar perangkat di-poll selama panel/popover terlihat (heartbeat 1 detik selama panel di-render; berhenti saat panel tidak terlihat).
 - `capabilities`: `process`, `server-write`.
 
 ## Pengembangan
 
 ```sh
 cd /home/sayuti/Documents/projects/opencode-device-installer
-npm run check   # syntax check + 25 unit/smoke test (node:test)
+npm run check   # syntax check + 21 unit/smoke test (node:test)
 ```
 
 Struktur:
@@ -58,9 +57,8 @@ plugin.toml            manifest GUI (id device-installer, contract 1.21)
 init.js                defineWindow: panel, pill composer, titlebar, command, menu
 lib/devices.js         parser adb/waydroid/AVD + buildSnapshot (pure)
 lib/prompt.js          penyusun prompt instal (id/en, quoting path)
-lib/tools.js           resolve tool (adb/emulator/ffmpeg/wd/waydroid), perintah aman
-lib/capture.js         stream H.264+ffmpeg, mpjpeg extractor, fallback screencap
-lib/state.js           state, polling, aksi nyalakan/instal/kirim prompt
+lib/tools.js           resolve tool (adb/emulator/wd/waydroid), perintah aman
+lib/state.js           state, polling perangkat, aksi nyalakan/instal/kirim prompt
 lib/render.js          UI panel + popover pill
 icons/                 ikon SVG kustom (device, emulator, waydroid, apk, send, ...)
 locales/en.json, id.json
