@@ -87,6 +87,49 @@ function deferred() {
   return { promise, resolve };
 }
 
+function makePng(width, height) {
+  const out = new Uint8Array(33);
+  out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  out.set([0, 0, 0, 13], 8);
+  out.set([0x49, 0x48, 0x44, 0x52], 12);
+  out[16] = (width >>> 24) & 255;
+  out[17] = (width >>> 16) & 255;
+  out[18] = (width >>> 8) & 255;
+  out[19] = width & 255;
+  out[20] = (height >>> 24) & 255;
+  out[21] = (height >>> 16) & 255;
+  out[22] = (height >>> 8) & 255;
+  out[23] = height & 255;
+  return out;
+}
+
+function createEditorMock(initial) {
+  let text = String(initial || "");
+  let version = 0;
+  return {
+    Text: () => text,
+    SetText(value) {
+      text = String(value);
+      version += 1;
+    },
+    Version: () => version,
+    Focus() {},
+    Blur() {},
+    SelectAll() {},
+    Focused: () => false,
+    Insert(value) {
+      text += String(value);
+      version += 1;
+    },
+    Undo() {},
+    Redo() {},
+    Changed: createSignal(),
+    Submitted: createSignal(),
+    FocusChanged: createSignal(),
+    KeyPressed: createSignal(),
+  };
+}
+
 test("plugin registers panel, composer pill, titlebar, commands and sends the install prompt", async (t) => {
   const registered = { panels: [], pills: [], commands: [], titlebar: [], menu: [] };
   const toasts = [];
@@ -154,8 +197,11 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
     "TOOL_sh\t/bin/sh",
   ].join("\n");
 
+  const PNG_BYTES = makePng(1080, 2400);
   const fakeProcess = {
+    calls: [],
     async RunAsync(spec) {
+      fakeProcess.calls.push(spec);
       if (spec.program === "/bin/sh") {
         return { ok: true, code: 0, stdout: PROBE_STDOUT, stderr: "", timedOut: false };
       }
@@ -176,6 +222,13 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
           stderr: "",
         };
       }
+      const joinedArgs = spec.args.join(" ");
+      if (joinedArgs.includes("screencap")) {
+        return { ok: true, code: 0, stdout: "", stderr: "", stdoutBytes: PNG_BYTES, timedOut: false };
+      }
+      if (/\binput\b/.test(joinedArgs)) {
+        return { ok: true, code: 0, stdout: "", stderr: "", timedOut: false };
+      }
       if (spec.program === "/usr/bin/find") {
         return {
           ok: true,
@@ -187,7 +240,7 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
           stderr: "",
         };
       }
-      // Capture polling and anything else: fail quickly so the poll loop backs off.
+      // Anything else: fail quickly so the poll loop backs off.
       return { ok: false, code: 1, stdout: "", stderr: "fake failure", stdoutBytes: new Uint8Array(0), timedOut: false };
     },
     Spawn() {
@@ -204,6 +257,35 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
       };
     },
   };
+
+  const imageCalls = { created: [], updated: [], released: [], fromEncoded: 0 };
+  let nextImageId = 1;
+  const images = {
+    CreateSurface(width, height) {
+      const id = "img-" + nextImageId;
+      nextImageId += 1;
+      imageCalls.created.push({ id, width, height });
+      return id;
+    },
+    async UpdateEncodedAsync(id, bytes) {
+      imageCalls.updated.push({ id, length: bytes.length });
+      return true;
+    },
+    FromEncoded() {
+      imageCalls.fromEncoded += 1;
+      const id = "fallback-" + nextImageId;
+      nextImageId += 1;
+      return id;
+    },
+    Release(id) {
+      imageCalls.released.push(id);
+    },
+    State() {
+      return { state: "ready" };
+    },
+  };
+
+  const editors = [];
 
   const services = {
     I18n: { T: translate, Locale: () => ({ id: "en" }) },
@@ -272,6 +354,7 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
     Popover: {
       Close() {},
     },
+    Images: images,
     Process: fakeProcess,
   };
 
@@ -284,6 +367,11 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
       throw new Error("Unknown service " + name);
     },
     CreateSignal: createSignal,
+    CreateEditor(initial) {
+      const editor = createEditorMock(initial);
+      editors.push(editor);
+      return editor;
+    },
     AddPanel(spec) {
       registered.panels.push(spec);
       return { Withdraw() {} };
@@ -336,9 +424,9 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
   };
   const props = { sessionId: "ses_test", directory: "/tmp/work", width: 440, height: 760, active: true };
 
-  // First render starts discovery; wait for the background refresh to land.
+  // First render starts discovery; wait for the background refresh and first capture frame to land.
   registered.panels[0].render(view, props);
-  await new Promise((resolve) => setTimeout(resolve, 90));
+  await new Promise((resolve) => setTimeout(resolve, 120));
   const panelTree = registered.panels[0].render(view, props);
   const panelTexts = collectTexts(panelTree, []);
   assert.ok(panelTexts.includes("Phones"), "phone group missing: " + JSON.stringify(panelTexts.slice(0, 20)));
@@ -349,8 +437,6 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
   assert.ok(panelTexts.includes("Medium_Phone"), "stopped AVD missing");
   assert.ok(panelTexts.includes("APK in workspace"));
   assert.ok(panelTexts.includes("app-debug.apk"));
-  assert.equal(findNodes(panelTree, (n) => n.kind === "image", []).length, 0, "panel must not render a screen preview image");
-  assert.equal(panelTexts.includes("Device screen"), false);
 
   // Pill label uses the selected default target (running Waydroid).
   const pillView = registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/work" });

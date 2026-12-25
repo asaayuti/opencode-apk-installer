@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createTools, resultError } = require("../lib/tools");
+const { createTools, resultError, quoteShellArg } = require("../lib/tools");
 
 function createFakeProcess(handlers) {
   const calls = [];
@@ -158,4 +158,88 @@ test("resultError prefers explicit error and trims command output", () => {
   assert.equal(resultError({ ok: false, error: "boom" }), "boom");
   assert.equal(resultError({ ok: false, coded: 0, code: 2, stdout: "", stderr: "line1\nline2\nline3\nline4" }), "line1 · line2 · line3");
   assert.equal(resultError({ ok: false, timedOut: true }), "Command timed out");
+});
+
+test("screencap and input helpers use wd with short lock timeouts for Waydroid", async () => {
+  const fake = createFakeProcess([
+    (spec) => (spec.program === "/bin/sh" ? PROBE : null),
+    (spec) => {
+      const joined = spec.args.join(" ");
+      if (joined.includes("screencap")) {
+        return { ok: true, code: 0, stdout: "", stderr: "", stdoutBytes: new Uint8Array([1, 2]), timedOut: false };
+      }
+      if (/\binput\b/.test(joined)) {
+        return { ok: true, code: 0, stdout: "", stderr: "", timedOut: false };
+      }
+      return null;
+    },
+    (spec) => {
+      if (spec.program === "/usr/bin/adb" && spec.args[0] === "devices") {
+        return { ok: true, code: 0, stdout: "List of devices attached\n", stderr: "" };
+      }
+      return null;
+    },
+  ]);
+  const tools = createTools(fake);
+
+  const wdCap = await tools.screencapPng("192.168.240.112:5555", true, 6);
+  assert.equal(wdCap.ok, true);
+  const wdCapCall = fake.calls.find((c) => c.program.endsWith("/wd") && c.args.join(" ").includes("screencap"));
+  assert.deepEqual(wdCapCall.args.slice(0, 4), ["--timeout", "1", "/usr/bin/sh", "-c"]);
+  assert.equal(
+    wdCapCall.args[4],
+    "exec 9>&-; exec /usr/bin/timeout -k 1 5 /usr/bin/adb -s 192.168.240.112:5555 exec-out screencap -p"
+  );
+  assert.equal(wdCapCall.encoding, "bytes");
+
+  await tools.screencapPng("emulator-5554", false, 6);
+  const adbCapCall = fake.calls.find((c) => c.program === "/usr/bin/adb" && c.args.includes("screencap"));
+  assert.deepEqual(adbCapCall.args, ["-s", "emulator-5554", "exec-out", "screencap", "-p"]);
+  assert.equal(adbCapCall.encoding, "bytes");
+
+  await tools.inputTap("192.168.240.112:5555", true, 270, 1200);
+  const tapCall = fake.calls.find((c) => c.program.endsWith("/wd") && / input tap /.test(c.args.join(" ")));
+  assert.deepEqual(tapCall.args.slice(0, 4), ["--timeout", "2", "/usr/bin/sh", "-c"]);
+  assert.equal(
+    tapCall.args[4],
+    "exec 9>&-; exec /usr/bin/timeout -k 1 6 /usr/bin/adb -s 192.168.240.112:5555 shell input tap 270 1200"
+  );
+
+  await tools.inputSwipe("emulator-5554", false, 10.4, 20, 30, 40, 250);
+  const swipeCall = fake.calls.find((c) => c.program === "/usr/bin/adb" && c.args.includes("swipe"));
+  assert.deepEqual(swipeCall.args, ["-s", "emulator-5554", "shell", "input", "swipe", "10", "20", "30", "40", "250"]);
+
+  await tools.inputKey("emulator-5554", false, "back");
+  const keyCall = fake.calls.find((c) => c.args.includes("keyevent"));
+  assert.deepEqual(keyCall.args, ["-s", "emulator-5554", "shell", "input", "keyevent", "4"]);
+
+  const badKey = await tools.inputKey("emulator-5554", false, "back; rm -rf /");
+  assert.equal(badKey.ok, false);
+  const badSerial = await tools.inputTap("bad serial", false, 1, 2);
+  assert.equal(badSerial.ok, false);
+  const badCoord = await tools.inputTap("emulator-5554", false, -1, 2);
+  assert.equal(badCoord.ok, false);
+
+  const callsBeforeText = fake.calls.length;
+  await tools.inputText("192.168.240.112:5555", true, "hi there");
+  const textCall = fake.calls.slice(callsBeforeText).find((c) => / input text /.test(c.args.join(" ")));
+  assert.deepEqual(textCall.args.slice(0, 4), ["--timeout", "2", "/usr/bin/sh", "-c"]);
+  assert.equal(
+    textCall.args[4],
+    "exec 9>&-; exec /usr/bin/timeout -k 1 6 /usr/bin/adb -s 192.168.240.112:5555 shell input text hi%sthere"
+  );
+
+  const callsBeforeMultiline = fake.calls.length;
+  await tools.inputText("emulator-5554", false, "a\nb");
+  const multi = fake.calls.slice(callsBeforeMultiline);
+  assert.deepEqual(multi.map((c) => c.args.slice(c.args.indexOf("input"))), [
+    ["input", "text", "a"],
+    ["input", "keyevent", "KEYCODE_ENTER"],
+    ["input", "text", "b"],
+  ]);
+
+  const tooLong = await tools.inputText("emulator-5554", false, "x".repeat(501));
+  assert.equal(tooLong.ok, false);
+  assert.equal(quoteShellArg("plain/serial:5555"), "plain/serial:5555");
+  assert.equal(quoteShellArg("a b'c"), "'a b'\\''c'");
 });

@@ -38,6 +38,7 @@ Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan 
 ## Perilaku & batasan
 
 - **Waydroid**: semua perintah ke serial Waydroid lewat `~/.local/bin/wd` (`wd waydroid status`, `wd adb connect`, dll). Menyalakan sesi memakai `wd --timeout 5 sh -c 'nohup waydroid session start … 9>&- &'` agar lock dilepas saat `wd` selesai. Tidak ada tombol stop sesi Waydroid.
+- **Waydroid FROZEN**: bila `waydroid status` menunjukkan `Container: FROZEN`, semua perintah ADB akan menggantung. Plugin menandai perangkat sebagai `Frozen` dan menampilkan petunjuk untuk menjalankan `sudo waydroid container unfreeze` atau membuka jendela Waydroid lalu refresh.
 - **Android Emulator**: daftar AVD dari `emulator -list-avds`; menyalakan AVD menjalankan `emulator -avd <nama> -gpu auto` (detached, jendela terlihat). Menghentikan AVD memakai `adb -s <serial> emu kill` setelah dialog konfirmasi.
 - **HP fisik**: hanya dibaca dari `adb devices -l`; plugin tidak pernah mengirim input ke HP. Pemasangan APK terjadi lewat prompt yang dikirim ke agent, mengikuti izin/permission session.
 - Daftar perangkat di-poll selama panel/popover terlihat (heartbeat 1 detik selama panel di-render; berhenti saat panel tidak terlihat).
@@ -47,7 +48,7 @@ Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan 
 
 ```sh
 cd /home/sayuti/Documents/projects/opencode-device-installer
-npm run check   # syntax check + 21 unit/smoke test (node:test)
+npm run check   # syntax check + 31 unit/smoke test (node:test)
 ```
 
 Struktur:
@@ -57,13 +58,17 @@ plugin.toml            manifest GUI (id device-installer, contract 1.21)
 init.js                defineWindow: panel, pill composer, titlebar, command, menu
 lib/devices.js         parser adb/waydroid/AVD + buildSnapshot (pure)
 lib/prompt.js          penyusun prompt instal (id/en, quoting path)
+lib/input.js           helper mapping pointer/scroll + plan perintah input (pure)
+lib/capture.js         helper capture screenshot PNG + parser PNG
 lib/tools.js           resolve tool (adb/emulator/wd/waydroid), perintah aman
-lib/state.js           state, polling perangkat, aksi nyalakan/instal/kirim prompt
+lib/state.js           state, polling perangkat, aksi nyalakan/instal/kirim prompt, helper capture/input
 lib/render.js          UI panel + popover pill
 icons/                 ikon SVG kustom (device, emulator, waydroid, apk, send, ...)
 locales/en.json, id.json
 tests/                 node:test
 ```
+
+Catatan pengembangan: folder plugin ini di-watch OpenCode Desktop (lewat symlink). Setiap kali file plugin disimpan, plugin auto-reload dan sidik jari trust berubah sehingga dialog enable/trust bisa muncul lagi; selesaikan edit lalu setujui sekali pada reload terakhir.
 
 ## Lisensi
 

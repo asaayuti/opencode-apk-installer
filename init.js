@@ -27,6 +27,18 @@ module.exports = plugin.defineWindow((ctx) => {
   } catch {
     Process = null;
   }
+  let Images = null;
+  try {
+    Images = ctx.GetService("Images");
+  } catch {
+    Images = null;
+  }
+  let screenTextEditor = null;
+  try {
+    if (ctx && typeof ctx.CreateEditor === "function") screenTextEditor = ctx.CreateEditor("");
+  } catch {
+    screenTextEditor = null;
+  }
 
   const changed = ctx.CreateSignal();
   const t = (key, vars) => I18n.T(key, vars);
@@ -46,6 +58,8 @@ module.exports = plugin.defineWindow((ctx) => {
     System,
     Composer,
     Popover,
+    Images,
+    screenTextEditor,
     changed,
     tools: createTools(Process),
     state: null,
@@ -119,10 +133,12 @@ module.exports = plugin.defineWindow((ctx) => {
       const directory = props && props.directory ? props.directory : "";
       env.state.notePanel(directory);
       const version = [
+        render.RENDER_REVISION,
         changed.Version(),
         directory,
         props && props.width ? props.width : "",
         render.localeVersion(I18n),
+        screenTextEditor && typeof screenTextEditor.Version === "function" ? screenTextEditor.Version() : "",
       ].join("|");
       return view.Memo("device-installer-panel", version, () => render.renderPanel(env, view, props));
     },
@@ -206,7 +222,7 @@ module.exports = plugin.defineWindow((ctx) => {
     renderMenu(view, props) {
       const directory = props && props.directory ? props.directory : "";
       env.state.noteMenu(directory);
-      const version = [changed.Version(), directory, render.localeVersion(I18n)].join("|");
+      const version = [render.RENDER_REVISION, changed.Version(), directory, render.localeVersion(I18n)].join("|");
       return view.Memo("device-installer-pill-menu", version, () =>
         render.renderPillMenu(env, view, props)
       );

@@ -72,6 +72,29 @@ test("parseWaydroidStatus reads session, container, vendor and IP", () => {
   const stopped = parseWaydroidStatus("Session:\tSTOPPED\nContainer:\tRUNNING\nIP address:\t192.168.240.112");
   assert.equal(stopped.sessionRunning, false);
   assert.equal(stopped.containerRunning, true);
+  assert.equal(stopped.containerFrozen, false);
+
+  const frozen = parseWaydroidStatus("Session:\tRUNNING\nContainer:\tFROZEN\nIP address:\t192.168.240.112");
+  assert.equal(frozen.sessionRunning, true);
+  assert.equal(frozen.containerRunning, false);
+  assert.equal(frozen.containerFrozen, true);
+});
+
+test("buildSnapshot marks a frozen Waydroid container as frozen and not running", () => {
+  const devices = parseAdbDevices(ADB_TEXT);
+  const snapshot = buildSnapshot({
+    now: 1234,
+    adbDevices: devices,
+    avdNames: [],
+    avdBySerial: {},
+    waydroid: parseWaydroidStatus("Session:\tRUNNING\nContainer:\tFROZEN\nIP address:\t192.168.240.112"),
+  });
+  const wd = snapshot.groups.waydroid[0];
+  assert.equal(wd.state, "frozen");
+  assert.equal(wd.running, false);
+  assert.equal(wd.containerFrozen, true);
+  assert.equal(wd.containerRunning, false);
+  assert.equal(snapshot.waydroid.containerFrozen, true);
 });
 
 test("parseEmulatorAvds keeps valid AVD names and skips noise", () => {
