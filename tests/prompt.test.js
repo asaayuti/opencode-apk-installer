@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { buildInstallPrompt, quoteArg } = require("../lib/prompt");
+const { buildInstallPrompt, quoteArg } = require("../src/prompt");
 
 const APK = { path: "/home/sayuti/Documents/projects/app/app/build/outputs/apk/debug/app-debug.apk", name: "app-debug.apk" };
 

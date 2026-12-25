@@ -1,5 +1,5 @@
 // Window state and actions for Device Installer: device refresh, selection,
-// APK discovery, emulator/Waydroid lifecycle, and prompt sending.
+// APK discovery, emulator/Waydroid lifecycle, and direct APK install.
 
 "use strict";
 
@@ -13,7 +13,7 @@ const {
   isValidAvdName,
 } = require("./devices");
 const { buildInstallPrompt } = require("./prompt");
-const { resultError } = require("./tools");
+const { resultError, INSTALL_TIMEOUT_SECONDS } = require("./tools");
 const { createCapture } = require("./capture");
 const {
   surfacePointToDevice,
@@ -58,7 +58,7 @@ function schedule(fn) {
  * @param {any} env
  */
 function createState(env) {
-  const { I18n, Store, Toast, Sessions, Server, Composer, App, System, Dialog, Popover, Images, changed, tools } = env;
+  const { I18n, Store, Toast, App, System, Dialog, Popover, Images, changed, tools } = env;
   const t = (key, vars) => I18n.T(key, vars);
   const selectionStore = Store.Value("selection", { deviceId: "", apkPath: "" });
   const initialSelection = selectionStore.Get() || {};
@@ -1008,7 +1008,7 @@ function createState(env) {
   /**
    * @param {{device?: any, apk?: any, closePopover?: boolean}} [options]
    */
-  async function installViaPrompt(options) {
+  async function installApk(options) {
     const opts = options || {};
     if (state.action.busy) return;
     const dev = opts.device || selectedDevice();
@@ -1026,78 +1026,69 @@ function createState(env) {
       return;
     }
     if (!isValidSerial(dev.serial)) {
-      Toast.Error(t("toast.error.title"), t("toast.invalidSerial"));
+      Toast.Error(t("toast.installFailed.title"), t("toast.invalidSerial"));
       return;
     }
-    const prompt = buildInstallPrompt({ apk, device: dev, language: promptLanguage() });
     state.action.busy = true;
     state.action.error = "";
     state.action.message = "";
     redraw();
     try {
-      let session = null;
+      const waydroid = dev.kind === "waydroid";
+      let res = null;
       try {
-        session = Sessions && typeof Sessions.Routed === "function" ? Sessions.Routed() : null;
-      } catch {
-        session = null;
+        res = await tools.installApk(dev.serial, waydroid, apk.path);
+      } catch (err) {
+        res = { ok: false, error: String(err && err.message ? err.message : err) };
       }
-      let failureDetail = "";
-      if (session && session.id && Server && typeof Server.RequestAsync === "function") {
-        const sessionId =
-          typeof Server.EncodeUri === "function" ? Server.EncodeUri(session.id) : encodeURIComponent(session.id);
-        try {
-          const res = await Server.RequestAsync("POST", "/api/session/" + sessionId + "/prompt", { text: prompt });
-          if (res && res.ok) {
-            const message = t("toast.sent.desc", { apk: apk.name, device: dev.name });
-            state.action.message = message;
-            Toast.Success(t("toast.sent.title"), message);
-            if (opts.closePopover && Popover && typeof Popover.Close === "function") {
-              try {
-                Popover.Close();
-              } catch {
-                // ignore
-              }
-            }
-            return;
-          }
-          failureDetail = "";
-          if (res) {
-            if (typeof res.error === "string" && res.error) failureDetail = res.error;
-            else if (res.json && typeof res.json === "object") {
-              failureDetail = String(res.json.message || res.json.error || "");
-            } else if (typeof res.text === "string") failureDetail = res.text;
-            if (!failureDetail) failureDetail = t("toast.httpError", { status: res.status || 0 });
-          } else {
-            failureDetail = t("toast.httpError", { status: 0 });
-          }
-        } catch (err) {
-          failureDetail = String(err && err.message ? err.message : err);
-        }
-      }
-      const hasComposer = !!(Composer && typeof Composer.Active === "function" && Composer.Active() && Composer.SetText);
-      if (hasComposer) {
-        Composer.SetText(prompt);
-        if (typeof Composer.Focus === "function") Composer.Focus();
-        const message = failureDetail
-          ? t("toast.fallbackComposerDetail", { detail: failureDetail.slice(0, 160) })
-          : t("toast.composer.desc");
-        state.action.message = message;
-        if (failureDetail) Toast.Error(t("toast.error.title"), message);
-        else Toast.Info(t("toast.composer.title"), message);
-        if (opts.closePopover && Popover && typeof Popover.Close === "function") {
-          try {
-            Popover.Close();
-          } catch {
-            // ignore
-          }
-        }
+      if (state.disposed) return;
+      if (!res || !res.ok) {
+        state.action.error = (res && res.timedOut
+          ? t("toast.installFailed.timeout", { minutes: Math.round(INSTALL_TIMEOUT_SECONDS / 60) })
+          : resultError(res)
+        ).slice(0, 300);
+        Toast.Error(t("toast.installFailed.title"), state.action.error);
         return;
       }
-      if (failureDetail) {
-        state.action.error = failureDetail.slice(0, 300);
-        Toast.Error(t("toast.error.title"), state.action.error);
-      } else {
-        Toast.Error(t("toast.noSession.title"), t("toast.noSession.desc"));
+      const launchInfo = await tools.apkLaunchInfo(apk.path);
+      const packageName = launchInfo && launchInfo.packageName ? launchInfo.packageName : "";
+      if (state.disposed) return;
+      let launchRes = null;
+      if (packageName) {
+        try {
+          launchRes = await tools.launchApk(
+            dev.serial,
+            waydroid,
+            packageName,
+            (launchInfo && launchInfo.activityName) || ""
+          );
+        } catch (err) {
+          launchRes = { ok: false, error: String(err && err.message ? err.message : err) };
+        }
+      }
+      if (state.disposed) return;
+      if (!packageName) {
+        state.action.error = t("toast.launchFailed.noPackage");
+        Toast.Error(t("toast.launchFailed.title"), state.action.error);
+        return;
+      }
+      if (!launchRes || !launchRes.ok) {
+        state.action.error = (launchRes && launchRes.timedOut
+          ? t("toast.launchFailed.timeout")
+          : resultError(launchRes)
+        ).slice(0, 300);
+        Toast.Error(t("toast.launchFailed.title"), state.action.error);
+        return;
+      }
+      const message = t("toast.installed.desc", { apk: apk.name, device: dev.name });
+      state.action.message = message;
+      Toast.Success(t("toast.installed.title"), message);
+      if (opts.closePopover && Popover && typeof Popover.Close === "function") {
+        try {
+          Popover.Close();
+        } catch {
+          // ignore
+        }
       }
     } finally {
       state.action.busy = false;
@@ -1169,7 +1160,7 @@ function createState(env) {
     screenScroll,
     screenKey,
     screenTypeText,
-    installViaPrompt,
+    installApk,
     copyPrompt,
     dispose,
   };

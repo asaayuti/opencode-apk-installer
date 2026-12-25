@@ -3,9 +3,10 @@
 "use strict";
 
 const ui = require("@opencode/ui");
+const { PLUGIN_VERSION } = require("./version");
 
 // Bumped when the rendered layout changes so Desktop invalidates memoized panel trees.
-const RENDER_REVISION = 5;
+const RENDER_REVISION = 8;
 
 /**
  * @param {any} I18n
@@ -342,7 +343,16 @@ function renderPanel(env, view, props) {
   const children = [];
   const headerChildren = [
     ui.icon("device", { size: 18, color: "icon-base" }),
-    ui.text(t("panel.title"), { size: 15, weight: "semibold", color: "text-strong", grow: 1 }),
+    ui.row({ align: "center", gap: 6, grow: 1, shrink: true, minW: 0 }, [
+      ui.text(t("panel.title"), {
+        size: 15,
+        weight: "semibold",
+        color: "text-strong",
+        truncate: true,
+        noWrap: true,
+      }),
+      ui.text("v" + PLUGIN_VERSION, { size: 10.5, color: "text-weaker", noWrap: true }),
+    ]),
     ui.button({
       key: "refresh-devices",
       text: t("panel.refresh"),
@@ -579,16 +589,16 @@ function renderPanel(env, view, props) {
   }
   actionChildren.push(
     ui.button({
-      key: "send-install-prompt",
+      key: "install-apk",
       w: "full",
       text: s.action.busy ? t("panel.action.installing") : t("panel.action.install"),
-      icon: "send",
+      icon: "apk",
       variant: "primary",
       size: "normal",
       disabled: !canSend,
       loading: s.action.busy,
       onPress: view.Handler(() => {
-        return env.state.installViaPrompt();
+        return env.state.installApk();
       }),
     })
   );
@@ -756,13 +766,13 @@ function renderPillMenu(env, view, props) {
       key: "pill-send",
       w: "full",
       text: s.action.busy ? t("pill.sending") : t("pill.send"),
-      icon: "send",
+      icon: "apk",
       variant: "primary",
       size: "normal",
       disabled: !canSend,
       loading: s.action.busy,
       onPress: view.Handler(() => {
-        return env.state.installViaPrompt({ closePopover: true });
+        return env.state.installApk({ closePopover: true });
       }),
     })
   );

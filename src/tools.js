@@ -6,13 +6,18 @@
 const { isValidSerial, isValidAvdName } = require("./devices");
 const { keyCodeFor, planInputText, MAX_INPUT_TEXT_LENGTH } = require("./input");
 
+// adb install of a release APK over wireless ADB can take minutes.
+const INSTALL_TIMEOUT_SECONDS = 300;
+const LAUNCH_TIMEOUT_SECONDS = 30;
+const WAYDROID_INSTALL_LOCK_WAIT_SECONDS = 60;
+
 const PROBE_SCRIPT = [
   'printf \'HOME\\t%s\\n\' "${HOME:-}"',
-  'for n in adb emulator wd waydroid find sh timeout; do',
+  'for n in adb emulator wd waydroid find sh timeout aapt; do',
   '  p="$(command -v "$n" 2>/dev/null || true)"',
   '  if [ -n "$p" ]; then printf \'TOOL_%s\\t%s\\n\' "$n" "$p"; fi',
   "done",
-  'for p in "${HOME:-}/Android/Sdk/platform-tools/adb" "${HOME:-}/Android/Sdk/emulator/emulator" "${ANDROID_HOME:-}/platform-tools/adb" "${ANDROID_HOME:-}/emulator/emulator" "${ANDROID_SDK_ROOT:-}/platform-tools/adb" "${ANDROID_SDK_ROOT:-}/emulator/emulator" "${HOME:-}/.local/bin/wd" "${HOME:-}/.local/bin/waydroid"; do',
+  'for p in "${HOME:-}/Android/Sdk/platform-tools/adb" "${HOME:-}/Android/Sdk/emulator/emulator" "${ANDROID_HOME:-}/platform-tools/adb" "${ANDROID_HOME:-}/emulator/emulator" "${ANDROID_SDK_ROOT:-}/platform-tools/adb" "${ANDROID_SDK_ROOT:-}/emulator/emulator" "${HOME:-}/.local/bin/wd" "${HOME:-}/.local/bin/waydroid" "${HOME:-}/Android/Sdk/build-tools/"*/aapt; do',
   '  if [ -n "$p" ] && [ -x "$p" ]; then printf \'FOUND\\t%s\\n\' "$p"; fi',
   "done",
   'printf \'ENV_ANDROID_HOME\\t%s\\n\' "${ANDROID_HOME:-}"',
@@ -143,6 +148,7 @@ function createTools(Process) {
       info.find = tool("find") || "/usr/bin/find";
       info.sh = tool("sh") || "/bin/sh";
       info.timeout = tool("timeout") || "/usr/bin/timeout";
+      info.aapt = tool("aapt") || pickFound("/aapt") || "aapt";
       const emuMatch = /^(.*)\/emulator\/emulator$/.exec(info.emulator);
       info.sdk = (emuMatch && emuMatch[1]) || parsed.ENV_ANDROID_HOME || parsed.ENV_ANDROID_SDK_ROOT || (info.home ? info.home + "/Android/Sdk" : "");
       resolved = info;
@@ -217,6 +223,102 @@ function createTools(Process) {
     script += parts.map(quoteShellArg).join(" ");
     const runOpts = { timeout: outer, encoding: options.encoding || "utf8" };
     return run(t.wd, ["--timeout", lockWait, t.sh, "-c", script], runOpts);
+  }
+
+  /**
+   * Installs an APK directly with `adb install -r -t`. Waydroid installs use
+   * the `wd` lock so other sessions do not touch the device mid-install.
+   * @param {string} serial
+   * @param {boolean} waydroid
+   * @param {string} apkPath
+   * @returns {Promise<any>}
+   */
+  async function installApk(serial, waydroid, apkPath) {
+    if (!isValidSerial(serial)) return { ok: false, error: "Invalid serial", stdout: "", stderr: "" };
+    if (typeof apkPath !== "string" || !apkPath || apkPath.charAt(0) !== "/" || !/\.apk$/i.test(apkPath)) {
+      return { ok: false, error: "Invalid APK path", stdout: "", stderr: "" };
+    }
+    const t = await resolve();
+    const args = ["-s", serial, "install", "-r", "-t", apkPath];
+    if (waydroid) {
+      return runWaydroidAdb(t, args, {
+        lockWait: String(WAYDROID_INSTALL_LOCK_WAIT_SECONDS),
+        innerTimeoutSeconds: INSTALL_TIMEOUT_SECONDS,
+        timeout: WAYDROID_INSTALL_LOCK_WAIT_SECONDS + INSTALL_TIMEOUT_SECONDS + 3,
+      });
+    }
+    return run(t.adb, args, { timeout: INSTALL_TIMEOUT_SECONDS });
+  }
+
+  /**
+   * Reads the package name and launcher activity from an APK using aapt.
+   * @param {string} apkPath
+   * @returns {Promise<{packageName: string, activityName: string}>}
+   */
+  async function apkLaunchInfo(apkPath) {
+    const empty = { packageName: "", activityName: "" };
+    if (typeof apkPath !== "string" || !apkPath || apkPath.charAt(0) !== "/" || !/\.apk$/i.test(apkPath)) {
+      return empty;
+    }
+    const t = await resolve();
+    const res = await run(t.aapt, ["dump", "badging", apkPath], { timeout: 10 });
+    if (!res || !res.ok || typeof res.stdout !== "string") return empty;
+    const pkg = /^package:\s+name='([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)'/m.exec(res.stdout);
+    const act = /^launchable-activity:\s+name='([^']+)'/m.exec(res.stdout);
+    const packageName = pkg ? pkg[1] : "";
+    let activityName = act ? act[1].trim() : "";
+    if (
+      !activityName ||
+      !/^[A-Za-z_.][A-Za-z0-9_.$]*$/.test(activityName) ||
+      activityName.includes("..")
+    ) {
+      activityName = "";
+    }
+    return { packageName, activityName };
+  }
+
+  /**
+   * Reads the package name from an APK using aapt.
+   * @param {string} apkPath
+   * @returns {Promise<string>}
+   */
+  async function apkPackageName(apkPath) {
+    return (await apkLaunchInfo(apkPath)).packageName;
+  }
+
+  /**
+   * Launches an installed app. Prefers an explicit `am start -n` component
+   * from the APK's launchable activity, falling back to monkey.
+   * @param {string} serial
+   * @param {boolean} waydroid
+   * @param {string} packageName
+   * @param {string} [activityName]
+   * @returns {Promise<any>}
+   */
+  async function launchApk(serial, waydroid, packageName, activityName) {
+    if (!isValidSerial(serial)) return { ok: false, error: "Invalid serial", stdout: "", stderr: "" };
+    if (typeof packageName !== "string" || !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$/.test(packageName)) {
+      return { ok: false, error: "Invalid package name", stdout: "", stderr: "" };
+    }
+    const hasActivity =
+      typeof activityName === "string" &&
+      /^[A-Za-z_.][A-Za-z0-9_.$]*$/.test(activityName) &&
+      !activityName.includes("..");
+    if (hasActivity) {
+      const res = await adbShell(
+        serial,
+        waydroid,
+        ["am", "start", "-n", packageName + "/" + activityName],
+        LAUNCH_TIMEOUT_SECONDS
+      );
+      if (!res || res.ok || res.timedOut) return res;
+    }
+    return adbShell(
+      serial,
+      waydroid,
+      ["monkey", "-p", packageName, "-c", "android.intent.category.LAUNCHER", "1"],
+      LAUNCH_TIMEOUT_SECONDS
+    );
   }
 
   /**
@@ -504,6 +606,10 @@ function createTools(Process) {
     waydroidStatus,
     connectWaydroid,
     waydroidStart,
+    installApk,
+    apkLaunchInfo,
+    apkPackageName,
+    launchApk,
     screencapPng,
     inputTap,
     inputSwipe,
@@ -520,4 +626,5 @@ module.exports = {
   resultError,
   messageOf,
   quoteShellArg,
+  INSTALL_TIMEOUT_SECONDS,
 };

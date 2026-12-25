@@ -11,7 +11,7 @@ const {
   isValidSerial,
   isValidAvdName,
   cleanModel,
-} = require("../lib/devices");
+} = require("../src/devices");
 
 const ADB_TEXT = [
   "List of devices attached",

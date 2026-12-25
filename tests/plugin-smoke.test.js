@@ -1,7 +1,7 @@
 "use strict";
 
 // Smoke test: loads init.js with mocked host services/@opencode modules, renders
-// the panel and pill popover, and checks the install prompt request.
+// the panel and pill popover, and checks direct APK installation.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -130,7 +130,14 @@ function createEditorMock(initial) {
   };
 }
 
-test("plugin registers panel, composer pill, titlebar, commands and sends the install prompt", async (t) => {
+test("plugin registers panel, composer pill, titlebar, commands and installs the APK directly", async (t) => {
+  const pkgVersion = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8")).version;
+  const tomlText = fs.readFileSync(path.join(__dirname, "..", "plugin.toml"), "utf8");
+  const tomlVersion = /^version\s*=\s*"([^"]+)"/m.exec(tomlText);
+  assert.equal(pkgVersion, tomlVersion && tomlVersion[1]);
+  const bundle = fs.readFileSync(path.join(__dirname, "..", "init.js"), "utf8");
+  assert.ok(bundle.includes("const __OPENCODE_PLUGIN_VERSION__ = " + JSON.stringify(pkgVersion)));
+
   const registered = { panels: [], pills: [], commands: [], titlebar: [], menu: [] };
   const toasts = [];
   const requestAsyncCalls = [];
@@ -195,6 +202,7 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
     "TOOL_waydroid\t/usr/bin/waydroid",
     "TOOL_find\t/usr/bin/find",
     "TOOL_sh\t/bin/sh",
+    "TOOL_aapt\t/usr/bin/aapt",
   ].join("\n");
 
   const PNG_BYTES = makePng(1080, 2400);
@@ -228,6 +236,26 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
       }
       if (/\binput\b/.test(joinedArgs)) {
         return { ok: true, code: 0, stdout: "", stderr: "", timedOut: false };
+      }
+      if (joinedArgs.includes(" install -r -t ")) {
+        return { ok: true, code: 0, stdout: "Success\n", stderr: "", timedOut: false };
+      }
+      if (spec.program === "/usr/bin/aapt" && spec.args[0] === "dump") {
+        return {
+          ok: true,
+          code: 0,
+          stdout:
+            "package: name='com.example.demo' versionCode='1' versionName='1.0'\n" +
+            "launchable-activity: name='com.example.demo.MainActivity'  label='' icon=''\n",
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (joinedArgs.includes("am start -n")) {
+        return { ok: true, code: 0, stdout: "Starting: Intent { }\n", stderr: "", timedOut: false };
+      }
+      if (joinedArgs.includes("monkey -p")) {
+        return { ok: true, code: 0, stdout: "Events injected: 1\n", stderr: "", timedOut: false };
       }
       if (spec.program === "/usr/bin/find") {
         return {
@@ -437,6 +465,7 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
   assert.ok(panelTexts.includes("Medium_Phone"), "stopped AVD missing");
   assert.ok(panelTexts.includes("APK in workspace"));
   assert.ok(panelTexts.includes("app-debug.apk"));
+  assert.ok(panelTexts.includes("v" + pkgVersion), "plugin version missing from panel");
 
   // Pill label uses the selected default target (running Waydroid).
   const pillView = registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/work" });
@@ -446,24 +475,38 @@ test("plugin registers panel, composer pill, titlebar, commands and sends the in
   // Pill popover renders targets, APK and an enabled send button.
   const menuTree = registered.pills[0].renderMenu(view, props);
   const menuTexts = collectTexts(menuTree, []);
-  assert.ok(menuTexts.includes("Install APK via prompt"));
+  assert.ok(menuTexts.includes("Install APK"));
   assert.ok(menuTexts.includes("Waydroid"));
   assert.ok(menuTexts.includes("APK: app-debug.apk"));
   const menuSend = findNodes(menuTree, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "pill-send", []);
   assert.equal(menuSend.length, 1);
   assert.equal(menuSend[0].args[0].disabled, false);
 
-  // Click panel primary button -> POST /api/session/:id/prompt with Waydroid wd prompt.
-  const sendButtons = findNodes(panelTree, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "send-install-prompt", []);
-  assert.equal(sendButtons.length, 1);
-  assert.equal(sendButtons[0].args[0].disabled, false);
-  assert.equal(sendButtons[0].args[0].text, "Send install prompt");
-  await sendButtons[0].args[0].onPress({});
-  assert.equal(requestAsyncCalls.length, 1);
-  assert.equal(requestAsyncCalls[0].method, "POST");
-  assert.equal(requestAsyncCalls[0].url, "/api/session/ses_test/prompt");
-  assert.match(requestAsyncCalls[0].body.text, /~\/\.local\/bin\/wd --timeout 60 adb -s 192\.168\.240\.112:5555 install -r -t/);
-  assert.match(requestAsyncCalls[0].body.text, /\/tmp\/work\/app\/build\/outputs\/apk\/debug\/app-debug\.apk/);
+  // Click panel primary button -> install the APK directly through wd (no session prompt).
+  const installButtons = findNodes(panelTree, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "install-apk", []);
+  assert.equal(installButtons.length, 1);
+  assert.equal(installButtons[0].args[0].disabled, false);
+  assert.equal(installButtons[0].args[0].text, "Install APK");
+  await installButtons[0].args[0].onPress({});
+  assert.equal(requestAsyncCalls.length, 0);
+  const installCall = fakeProcess.calls.find((c) => c.args.join(" ").includes(" install -r -t "));
+  assert.ok(installCall, "adb install was not invoked");
+  assert.ok(installCall.program.endsWith("/wd"));
+  assert.equal(installCall.args[0], "--timeout");
+  assert.equal(installCall.args[1], "60");
+  assert.match(
+    installCall.args.join(" "),
+    /exec 9>&-; exec \/usr\/bin\/timeout -k 1 300 \/usr\/bin\/adb -s 192\.168\.240\.112:5555 install -r -t \/tmp\/work\/app\/build\/outputs\/apk\/debug\/app-debug\.apk/
+  );
+  const badgingCall = fakeProcess.calls.find((c) => c.program === "/usr/bin/aapt" && c.args[0] === "dump");
+  assert.ok(badgingCall, "aapt badging was not invoked");
+  const launchCall = fakeProcess.calls.find((c) => c.args.join(" ").includes("am start -n"));
+  assert.ok(launchCall, "app launch was not invoked");
+  assert.ok(launchCall.program.endsWith("/wd"));
+  assert.match(
+    launchCall.args.join(" "),
+    /shell am start -n com\.example\.demo\/com\.example\.demo\.MainActivity/
+  );
   assert.ok(toasts.some((item) => item.kind === "success"));
   assert.equal(composer.setText, null);
 

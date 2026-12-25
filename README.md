@@ -1,37 +1,87 @@
 # Device Installer — plugin OpenCode Desktop
 
-Plugin GUI (contract 1.21) untuk OpenCode Desktop yang membantu memasang APK ke HP, Waydroid, atau Android Emulator lewat **prompt ke sesi aktif**:
+Plugin GUI (contract 1.21) untuk OpenCode Desktop yang membantu memasang APK langsung ke HP, Waydroid, atau Android Emulator lewat `adb install -r -t` lalu membuka aplikasinya:
 
-- **Pill di composer** (`Instal → <nama device>`): klik, pilih target, klik **Kirim prompt instal**.
+- **Pill di composer** (`Instal → <nama device>`): klik, pilih target, klik **Instal APK**.
 - **Panel Perangkat** (`/devices`, `mod+alt+d`, ikon di titlebar, atau menu `+` tab sesi):
   - daftar **HP** dari ADB (USB / ADB nirkabel / mDNS),
   - daftar **Android Emulator (AVD)** — yang sedang jalan maupun yang masih mati (bisa dinyalakan dari panel, dengan jendela emulator terlihat, tanpa `-no-window`),
   - **Waydroid** — status sesi/container via `wd`, tombol nyalakan/hubungkan ADB,
   - **daftar APK di workspace** (terbaru otomatis terpilih, bisa diganti),
-  - tombol **Kirim prompt instal** + **Salin prompt**.
-- Panel tidak menampilkan preview layar perangkat; panel hanya berisi pemilih target, status perangkat, aksi lifecycle, daftar APK, dan aksi kirim prompt.
+  - tombol **Instal APK** (pasang lalu buka) + **Salin prompt**.
+- Panel tidak menampilkan preview layar perangkat; panel hanya berisi pemilih target, status perangkat, aksi lifecycle, daftar APK, dan aksi instal APK.
 
-Prompt yang dikirim sudah menyebut APK, target, serial, dan aturan khusus: untuk Waydroid semua perintah ADB wajib lewat `~/.local/bin/wd` (lock global) dan tidak boleh menghentikan sesi; untuk emulator tidak boleh headless.
+Instalasi dijalankan langsung oleh plugin dengan `adb install -r -t`, lalu aplikasi dibuka lewat package dan launcher activity dari APK (`aapt dump badging` + `am start -n`, fallback `monkey`); untuk Waydroid semua perintah ADB lewat `~/.local/bin/wd` (lock global) dan tidak boleh menghentikan sesi; untuk emulator tidak boleh headless.
 
-## Instal (lokal)
+## Instal
 
-Plugin ini GUI-only: `plugin.toml` ada di root folder plugin (pola yang dipakai plugin lokal lain di mesin ini).
+Ada dua cara memasang plugin ini di OpenCode Desktop.
+
+### 1. Dari GitHub (pemakaian normal)
 
 ```sh
-ln -s /home/sayuti/Documents/projects/opencode-device-installer /home/sayuti/.config/opencode/plugins/device-installer
+opencode plugin add github:asaayuti/opencode-device-installer
+```
+
+Atau ikuti branch `master` supaya bisa update:
+
+```sh
+opencode plugin add github:asaayuti/opencode-device-installer#master
+```
+
+Lalu reload OpenCode Desktop (`/reload` atau `opencode reload`). Saat pertama dimuat, klik **Enable** pada dialog izin plugin (`process` dan `server-write`).
+
+Cek terpasang:
+
+```sh
+opencode plugin list | grep device-installer
+```
+
+Update / hapus:
+
+```sh
+opencode plugin update github:asaayuti/opencode-device-installer
+opencode plugin remove github:asaayuti/opencode-device-installer
+```
+
+Catatan: checkout lokal ini belum punya remote GitHub; cara 1 baru bekerja setelah repo `asaayuti/opencode-device-installer` tersedia dan perubahan di-push.
+
+### 2. Dari checkout lokal (khusus development)
+
+```sh
+cd /home/sayuti/Documents/projects/opencode-device-installer
+node scripts/dev-local.mjs status
+node scripts/dev-local.mjs local
+opencode reload
+opencode plugin list | grep device-installer
+```
+
+Script `dev-local.mjs` mengganti entri plugin di `~/.config/opencode/opencode.json` menjadi path lokal checkout dan membuat backup config (bisa dioverride lewat `OPENCODE_CONFIG`). Jangan sekaligus membuat symlink `~/.config/opencode/plugins/device-installer` saat path sudah ada di `plugins` config karena plugin akan terdaftar dua kali.
+
+Setelah `opencode reload`, buka OpenCode Desktop dan setujui dialog **Enable plugin "Device Installer"?** (atau **Settings › Extensions › Plugins → Device Installer → Reload/toggle**). Tidak perlu restart.
+
+Untuk kembali memakai sumber GitHub:
+
+```sh
+node scripts/dev-local.mjs remote
 opencode reload
 ```
 
-Setelah itu buka OpenCode Desktop dan setujui/aktifkan **Device Installer** di **Settings › Extensions › Plugins** bila diminta. Tidak perlu restart bila config reload sudah mendeteksi plugin.
+Setiap habis edit kode plugin:
 
-Alternatif lewat konfigurasi: tambahkan `"/home/sayuti/Documents/projects/opencode-device-installer"` ke `plugins` di `~/.config/opencode/opencode.json`.
+1. Edit sumber di `src/` (jangan pernah edit `init.js` langsung; file itu hasil build).
+2. Samakan versi di `package.json` dan `plugin.toml`.
+3. Build bundle: `node scripts/build.mjs` (atau `npm run bundle`) — versi ditanam ke `init.js` sebagai `__OPENCODE_PLUGIN_VERSION__`.
+4. `npm run check` (syntax check + `scripts/build.mjs --check` + 35 test).
+5. `opencode reload`
+6. Klik **Enable** bila dialog trust muncul; header panel menampilkan versi plugin (`v0.1.1`).
 
 ## Pemakaian
 
 1. Buka sesi di folder proyek Android (atau folder yang berisi file `.apk`).
-2. Klik pill **Instal → ...** di atas composer, pilih perangkat/emulator di popover, lalu **Kirim prompt instal**.
+2. Klik pill **Instal → ...** di atas composer, pilih perangkat/emulator di popover, lalu **Instal APK**.
    Atau buka panel **Perangkat** (`/devices`) untuk memilih target, menyalakan/menghentikan emulator, mengganti APK, lalu klik tombol yang sama.
-3. Bila ada sesi aktif, plugin `POST /api/session/<id>/prompt` dengan teks prompt (agent langsung mulai). Bila masih di draft tanpa sesi, prompt ditaruh di composer dan fokus, siap dijalankan dengan Enter.
+3. Plugin langsung menjalankan `adb install -r -t` lalu membuka aplikasinya di target terpilih; hasil sukses atau gagal ditampilkan di panel dan toast.
 
 Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan setelah plugin reload.
 
@@ -40,7 +90,8 @@ Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan 
 - **Waydroid**: semua perintah ke serial Waydroid lewat `~/.local/bin/wd` (`wd waydroid status`, `wd adb connect`, dll). Menyalakan sesi memakai `wd --timeout 5 sh -c 'nohup waydroid session start … 9>&- &'` agar lock dilepas saat `wd` selesai. Tidak ada tombol stop sesi Waydroid.
 - **Waydroid FROZEN**: bila `waydroid status` menunjukkan `Container: FROZEN`, semua perintah ADB akan menggantung. Plugin menandai perangkat sebagai `Frozen` dan menampilkan petunjuk untuk menjalankan `sudo waydroid container unfreeze` atau membuka jendela Waydroid lalu refresh.
 - **Android Emulator**: daftar AVD dari `emulator -list-avds`; menyalakan AVD menjalankan `emulator -avd <nama> -gpu auto` (detached, jendela terlihat). Menghentikan AVD memakai `adb -s <serial> emu kill` setelah dialog konfirmasi.
-- **HP fisik**: hanya dibaca dari `adb devices -l`; plugin tidak pernah mengirim input ke HP. Pemasangan APK terjadi lewat prompt yang dikirim ke agent, mengikuti izin/permission session.
+- **HP fisik**: terdeteksi dari `adb devices -l`; plugin hanya mengirim `adb install -r -t` ke HP saat kamu menekan **Instal APK**.
+- **Batas waktu**: `adb install` diberi waktu 5 menit (termasuk lewat ADB nirkabel) dan pembukaan aplikasi 30 detik; bila habis, panel menampilkan petunjuk pengecekan koneksi/layar/izin USB.
 - Daftar perangkat di-poll selama panel/popover terlihat (heartbeat 1 detik selama panel di-render; berhenti saat panel tidak terlihat).
 - `capabilities`: `process`, `server-write`.
 
@@ -48,27 +99,32 @@ Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan 
 
 ```sh
 cd /home/sayuti/Documents/projects/opencode-device-installer
-npm run check   # syntax check + 31 unit/smoke test (node:test)
+npm run bundle  # bangun init.js dari src/ + tanam versi
+npm run check   # syntax check + bundle --check + 35 unit/smoke test (node:test)
 ```
 
 Struktur:
 
 ```
 plugin.toml            manifest GUI (id device-installer, contract 1.21)
-init.js                defineWindow: panel, pill composer, titlebar, command, menu
-lib/devices.js         parser adb/waydroid/AVD + buildSnapshot (pure)
-lib/prompt.js          penyusun prompt instal (id/en, quoting path)
-lib/input.js           helper mapping pointer/scroll + plan perintah input (pure)
-lib/capture.js         helper capture screenshot PNG + parser PNG
-lib/tools.js           resolve tool (adb/emulator/wd/waydroid), perintah aman
-lib/state.js           state, polling perangkat, aksi nyalakan/instal/kirim prompt, helper capture/input
-lib/render.js          UI panel + popover pill
+init.js                bundle hasil scripts/build.mjs (jangan edit langsung)
+src/main.js            defineWindow: panel, pill composer, titlebar, command, menu
+src/devices.js         parser adb/waydroid/AVD + buildSnapshot (pure)
+src/prompt.js          penyusun teks untuk fitur Salin prompt (id/en, quoting path)
+src/input.js           helper mapping pointer/scroll + plan perintah input (pure)
+src/capture.js         helper capture screenshot PNG + parser PNG
+src/version.js         versi plugin dari __OPENCODE_PLUGIN_VERSION__ (ditampilkan di header panel)
+src/tools.js           resolve tool (adb/emulator/wd/waydroid), perintah aman
+src/state.js           state, polling perangkat, aksi nyalakan/instal, helper capture/input
+src/render.js          UI panel + popover pill
+scripts/build.mjs      bundler CommonJS -> init.js + validasi versi + --check
+scripts/dev-local.mjs  pengatur sumber plugin local/remote di config OpenCode
 icons/                 ikon SVG kustom (device, emulator, waydroid, apk, send, ...)
 locales/en.json, id.json
 tests/                 node:test
 ```
 
-Catatan pengembangan: folder plugin ini di-watch OpenCode Desktop (lewat symlink). Setiap kali file plugin disimpan, plugin auto-reload dan sidik jari trust berubah sehingga dialog enable/trust bisa muncul lagi; selesaikan edit lalu setujui sekali pada reload terakhir.
+Catatan pengembangan: `init.js` di-commit dalam keadaan terbangun; `node scripts/build.mjs --check` gagal bila `init.js` tidak sinkron dengan `src/` atau versi `package.json`/`plugin.toml` berbeda. Build Desktop tidak otomatis hot-reload file plugin. Setelah edit, jalankan `npm run bundle`, `npm run check`, lalu `opencode reload`; bila versi/digest berubah, setujui dialog **Enable plugin** atau buka **Settings › Extensions › Plugins → Device Installer → Reload** (tidak perlu restart).
 
 ## Lisensi
 

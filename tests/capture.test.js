@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { isPng, findPngBytes, parsePngSize } = require("../lib/capture");
+const { isPng, findPngBytes, parsePngSize } = require("../src/capture");
 
 function bytes(...values) {
   return Uint8Array.from(values);

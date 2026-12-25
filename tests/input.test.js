@@ -10,7 +10,7 @@ const {
   planInputText,
   escapeInputSegment,
   INPUT_TEXT_CHUNK,
-} = require("../lib/input");
+} = require("../src/input");
 
 test("surfacePointToDevice maps normalized coordinates and clamps edges", () => {
   assert.deepEqual(surfacePointToDevice({ nx: 0.25, ny: 0.5, inside: true }, 1080, 2400), {

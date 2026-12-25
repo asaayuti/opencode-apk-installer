@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createTools, resultError, quoteShellArg } = require("../lib/tools");
+const { createTools, resultError, quoteShellArg, INSTALL_TIMEOUT_SECONDS } = require("../src/tools");
 
 function createFakeProcess(handlers) {
   const calls = [];
@@ -46,6 +46,7 @@ const PROBE = {
     "TOOL_waydroid\t/usr/bin/waydroid",
     "TOOL_find\t/usr/bin/find",
     "TOOL_sh\t/usr/bin/sh",
+    "TOOL_aapt\t/usr/bin/aapt",
   ].join("\n"),
   stderr: "",
 };
@@ -242,4 +243,103 @@ test("screencap and input helpers use wd with short lock timeouts for Waydroid",
   assert.equal(tooLong.ok, false);
   assert.equal(quoteShellArg("plain/serial:5555"), "plain/serial:5555");
   assert.equal(quoteShellArg("a b'c"), "'a b'\\''c'");
+});
+
+test("installApk installs directly with adb and uses wd for Waydroid", async () => {
+  const fake = createFakeProcess([
+    (spec) => (spec.program === "/bin/sh" ? PROBE : null),
+    (spec) => (spec.program === "/home/tester/.local/bin/wd" ? { ok: true, code: 0, stdout: "Success\n", stderr: "" } : null),
+    (spec) => (spec.program === "/usr/bin/adb" ? { ok: true, code: 0, stdout: "Success\n", stderr: "" } : null),
+  ]);
+  const tools = createTools(fake);
+
+  const wdRes = await tools.installApk("192.168.240.112:5555", true, "/tmp/app-debug.apk");
+  assert.equal(wdRes.ok, true);
+  const wdCall = fake.calls.find((c) => c.program.endsWith("/wd"));
+  assert.deepEqual(wdCall.args.slice(0, 3), ["--timeout", "60", "/usr/bin/sh"]);
+  assert.equal(INSTALL_TIMEOUT_SECONDS, 300);
+  assert.equal(
+    wdCall.args[4],
+    "exec 9>&-; exec /usr/bin/timeout -k 1 300 /usr/bin/adb -s 192.168.240.112:5555 install -r -t /tmp/app-debug.apk"
+  );
+  assert.equal(wdCall.timeout, 363);
+
+  const adbRes = await tools.installApk("emulator-5554", false, "/tmp/app-debug.apk");
+  assert.equal(adbRes.ok, true);
+  const adbCall = fake.calls.find((c) => c.program === "/usr/bin/adb");
+  assert.deepEqual(adbCall.args, ["-s", "emulator-5554", "install", "-r", "-t", "/tmp/app-debug.apk"]);
+  assert.equal(adbCall.timeout, INSTALL_TIMEOUT_SECONDS);
+
+  assert.equal((await tools.installApk("bad serial", false, "/tmp/app-debug.apk")).ok, false);
+  assert.equal((await tools.installApk("emulator-5554", false, "relative.apk")).ok, false);
+  assert.equal((await tools.installApk("emulator-5554", false, "/tmp/note.txt")).ok, false);
+});
+
+test("apkPackageName parses aapt badging and launchApk opens the app", async () => {
+  const fake = createFakeProcess([
+    (spec) => (spec.program === "/bin/sh" ? PROBE : null),
+    (spec) =>
+      spec.program === "/usr/bin/aapt"
+        ? {
+            ok: true,
+            code: 0,
+            stdout:
+              "package: name='com.example.demo' versionCode='3' versionName='1.2'\n" +
+              "launchable-activity: name='com.example.demo.MainActivity'  label='' icon=''\n",
+            stderr: "",
+          }
+        : null,
+    (spec) => (spec.program === "/home/tester/.local/bin/wd" ? { ok: true, code: 0, stdout: "", stderr: "" } : null),
+    (spec) => (spec.program === "/usr/bin/adb" ? { ok: true, code: 0, stdout: "", stderr: "" } : null),
+  ]);
+  const tools = createTools(fake);
+
+  assert.deepEqual(await tools.apkLaunchInfo("/tmp/app-debug.apk"), {
+    packageName: "com.example.demo",
+    activityName: "com.example.demo.MainActivity",
+  });
+  assert.equal(await tools.apkPackageName("/tmp/app-debug.apk"), "com.example.demo");
+  assert.equal(await tools.apkPackageName("relative.apk"), "");
+
+  const wd = await tools.launchApk("192.168.240.112:5555", true, "com.example.demo");
+  assert.equal(wd.ok, true);
+  const wdLaunch = fake.calls.find((c) => c.program.endsWith("/wd"));
+  assert.deepEqual(wdLaunch.args.slice(0, 4), ["--timeout", "2", "/usr/bin/sh", "-c"]);
+  assert.equal(
+    wdLaunch.args[4],
+    "exec 9>&-; exec /usr/bin/timeout -k 1 6 /usr/bin/adb -s 192.168.240.112:5555 shell monkey -p com.example.demo -c android.intent.category.LAUNCHER 1"
+  );
+
+  await tools.launchApk("emulator-5554", false, "com.example.demo", "com.example.demo.MainActivity");
+  const adbStart = fake.calls.find((c) => c.program === "/usr/bin/adb" && c.args.includes("am"));
+  assert.deepEqual(adbStart.args, [
+    "-s",
+    "emulator-5554",
+    "shell",
+    "am",
+    "start",
+    "-n",
+    "com.example.demo/com.example.demo.MainActivity",
+  ]);
+  assert.equal(adbStart.timeout, 30);
+
+  await tools.launchApk("emulator-5554", false, "com.example.demo");
+  const adbLaunch = fake.calls.find((c) => c.program === "/usr/bin/adb" && c.args.includes("monkey"));
+  assert.deepEqual(adbLaunch.args, [
+    "-s",
+    "emulator-5554",
+    "shell",
+    "monkey",
+    "-p",
+    "com.example.demo",
+    "-c",
+    "android.intent.category.LAUNCHER",
+    "1",
+  ]);
+  assert.equal(adbLaunch.timeout, 30);
+  assert.equal((await tools.launchApk("emulator-5554", false, "bad; rm -rf /")).ok, false);
+  assert.equal(
+    (await tools.launchApk("emulator-5554", false, "com.example.demo", "bad; rm -rf /")).ok,
+    true
+  );
 });

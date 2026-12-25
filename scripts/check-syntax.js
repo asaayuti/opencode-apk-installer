@@ -8,7 +8,7 @@ const { spawnSync } = require("node:child_process");
 
 const root = path.resolve(__dirname, "..");
 const files = ["init.js"];
-for (const dir of ["lib", "scripts", "tests"]) {
+for (const dir of ["src", "scripts", "tests"]) {
   const full = path.join(root, dir);
   if (!fs.existsSync(full)) continue;
   for (const name of fs.readdirSync(full)) {
