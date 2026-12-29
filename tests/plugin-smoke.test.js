@@ -211,6 +211,15 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
     async RunAsync(spec) {
       fakeProcess.calls.push(spec);
       if (spec.program === "/bin/sh") {
+        if (spec.args[0] === "-c" && spec.args[2] === "sh" && typeof spec.args[3] === "string") {
+          return {
+            ok: true,
+            code: 0,
+            stdout: spec.args[3] === "/tmp/plain" ? "OTHER\n" : "MOBILE\tandroid-gradle\n",
+            stderr: "",
+            timedOut: false,
+          };
+        }
         return { ok: true, code: 0, stdout: PROBE_STDOUT, stderr: "", timedOut: false };
       }
       if (spec.program === "/usr/bin/adb" && spec.args[0] === "devices") {
@@ -467,10 +476,20 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
   assert.ok(panelTexts.includes("app-debug.apk"));
   assert.ok(panelTexts.includes("v" + pkgVersion), "plugin version missing from panel");
 
+  // Pill is hidden until workspace detection proves the folder is a mobile app project.
+  assert.equal(registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/work" }), null);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
   // Pill label uses the selected default target (running Waydroid).
   const pillView = registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/work" });
   assert.equal(pillView.label, "Install → Waydroid");
   assert.equal(pillView.icon, "waydroid");
+
+  // Non-mobile workspaces keep the pill hidden, including a missing directory prop.
+  assert.equal(registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/plain" }), null);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/plain" }), null);
+  assert.equal(registered.pills[0].show({ sessionId: "ses_test", directory: "" }), null);
 
   // Pill popover renders targets, APK and an enabled send button.
   const menuTree = registered.pills[0].renderMenu(view, props);

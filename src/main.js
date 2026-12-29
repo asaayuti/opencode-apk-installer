@@ -201,9 +201,11 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddComposerPill({
     id: "install",
     order: 40,
-    show() {
+    show(props) {
       changed.Version();
       render.localeVersion(I18n);
+      const directory = props && typeof props.directory === "string" ? props.directory : "";
+      if (!env.state.projectIsMobile(directory)) return null;
       const dev = env.state.selectedDevice();
       if (!dev) {
         return {

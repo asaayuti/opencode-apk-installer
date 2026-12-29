@@ -2,6 +2,10 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { execFile } = require("node:child_process");
 const { createTools, resultError, quoteShellArg, INSTALL_TIMEOUT_SECONDS } = require("../src/tools");
 
 function createFakeProcess(handlers) {
@@ -102,6 +106,86 @@ test("startAvd spawns a visible emulator window with SDK env and rejects bad nam
   assert.equal(spec.detached, true);
   assert.equal(spec.args.includes("-no-window"), false);
   assert.equal(spec.env.ANDROID_HOME, "/home/tester/Android/Sdk");
+});
+
+test("detectMobileProject recognizes Android and cross-platform mobile projects", async (t) => {
+  const findBin = ["/usr/bin/find", "/bin/find"].find((candidate) => fs.existsSync(candidate)) || "find";
+  const probe = {
+    ok: true,
+    code: 0,
+    stdout: [
+      "HOME\t/home/tester",
+      "TOOL_sh\t/bin/sh",
+      `TOOL_find\t${findBin}`,
+    ].join("\n"),
+    stderr: "",
+  };
+  const calls = [];
+  const fake = {
+    RunAsync(spec) {
+      calls.push(spec);
+      if (spec.program === "/bin/sh" && spec.args.length === 2) return Promise.resolve(probe);
+      return new Promise((resolve) => {
+        execFile(spec.program, spec.args, { timeout: 5000 }, (error, stdout, stderr) => {
+          resolve({
+            ok: !error,
+            code: error ? (typeof error.code === "number" ? error.code : 1) : 0,
+            stdout: stdout || "",
+            stderr: stderr || "",
+            timedOut: false,
+          });
+        });
+      });
+    },
+  };
+  const tools = createTools(fake);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "device-installer-projects-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const write = (rel, text) => {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text, "utf8");
+  };
+
+  write("android/app/build.gradle.kts", 'plugins { id("com.android.application") }\n');
+  write("android/app/src/main/AndroidManifest.xml", "<manifest><application /></manifest>\n");
+  write("manifest-only/src/main/AndroidManifest.xml", '<manifest><application android:label="X" /></manifest>\n');
+  write("flutter/pubspec.yaml", "dependencies:\n  flutter:\n    sdk: flutter\n");
+  fs.mkdirSync(path.join(root, "flutter", "android"), { recursive: true });
+  write("rn/package.json", '{"dependencies":{"react-native":"0.73.0"}}\n');
+  fs.mkdirSync(path.join(root, "rn", "android"), { recursive: true });
+  write("expo/package.json", '{"dependencies":{"expo":"~50.0.0"}}\n');
+  write("expo/app.json", '{"expo":{"name":"Demo"}}\n');
+  write("capacitor/package.json", '{"dependencies":{"@capacitor/android":"5.0.0"}}\n');
+  write("capacitor/capacitor.config.ts", "export default {};\n");
+  fs.mkdirSync(path.join(root, "capacitor", "android"), { recursive: true });
+  write("plain/package.json", '{"name":"web","dependencies":{"react":"18.0.0"}}\n');
+  write("ignored/node_modules/pkg/android/AndroidManifest.xml", "<manifest><application /></manifest>\n");
+
+  for (const dir of ["android", "manifest-only", "flutter", "rn", "expo", "capacitor"]) {
+    const res = await tools.detectMobileProject(path.join(root, dir));
+    assert.equal(res.ok, true, dir);
+    assert.equal(res.mobile, true, dir + " should be mobile: " + JSON.stringify(res));
+  }
+  for (const dir of ["plain", "ignored"]) {
+    const res = await tools.detectMobileProject(path.join(root, dir));
+    assert.equal(res.ok, true, dir);
+    assert.equal(res.mobile, false, dir + " should not be mobile: " + JSON.stringify(res));
+  }
+
+  const missing = await tools.detectMobileProject(path.join(root, "does-not-exist"));
+  assert.equal(missing.ok, false);
+  assert.equal(missing.mobile, false);
+  assert.equal((await tools.detectMobileProject("relative/path")).ok, false);
+  assert.equal((await tools.detectMobileProject("")).ok, false);
+
+  const detectCall = calls.find((c) => c.program === "/bin/sh" && c.args.length === 5);
+  assert.ok(detectCall);
+  assert.equal(detectCall.args[0], "-c");
+  assert.equal(detectCall.args[2], "sh");
+  assert.ok(detectCall.args[3].startsWith("/"));
+  assert.equal(detectCall.args[4], findBin);
+  assert.equal(detectCall.timeout, 8);
 });
 
 test("discoverApks parses find output, sorts newest first, and classifies variants", async () => {

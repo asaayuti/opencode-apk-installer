@@ -2,7 +2,7 @@
 
 Plugin GUI (contract 1.21) untuk OpenCode Desktop yang membantu memasang APK langsung ke HP, Waydroid, atau Android Emulator lewat `adb install -r -t` lalu membuka aplikasinya:
 
-- **Pill di composer** (`Instal → <nama device>`): klik, pilih target, klik **Instal APK**.
+- **Pill di composer** (`Instal → <nama device>`): hanya muncul di folder project aplikasi mobile yang bisa build Android (project Android Gradle dengan plugin `com.android.application`/`AndroidManifest.xml`, Flutter, React Native, Expo, atau Capacitor); klik, pilih target, klik **Instal APK**.
 - **Panel Perangkat** (`/devices`, `mod+alt+d`, ikon di titlebar, atau menu `+` tab sesi):
   - daftar **HP** dari ADB (USB / ADB nirkabel / mDNS),
   - daftar **Android Emulator (AVD)** — yang sedang jalan maupun yang masih mati (bisa dinyalakan dari panel, dengan jendela emulator terlihat, tanpa `-no-window`),
@@ -72,15 +72,15 @@ Setiap habis edit kode plugin:
 1. Edit sumber di `src/` (jangan pernah edit `init.js` langsung; file itu hasil build).
 2. Samakan versi di `package.json` dan `plugin.toml`.
 3. Build bundle: `node scripts/build.mjs` (atau `npm run bundle`) — versi ditanam ke `init.js` sebagai `__OPENCODE_PLUGIN_VERSION__`.
-4. `npm run check` (syntax check + `scripts/build.mjs --check` + 35 test).
+4. `npm run check` (syntax check + `scripts/build.mjs --check` + 36 test).
 5. `opencode reload`
 6. Klik **Enable** bila dialog trust muncul; header panel menampilkan versi plugin (`v0.1.1`).
 
 ## Pemakaian
 
-1. Buka sesi di folder proyek Android (atau folder yang berisi file `.apk`).
-2. Klik pill **Instal → ...** di atas composer, pilih perangkat/emulator di popover, lalu **Instal APK**.
-   Atau buka panel **Perangkat** (`/devices`) untuk memilih target, menyalakan/menghentikan emulator, mengganti APK, lalu klik tombol yang sama.
+1. Buka sesi di folder proyek aplikasi mobile Android (atau folder yang berisi file `.apk` bila mau memakai panel).
+2. Di project mobile, klik pill **Instal → ...** di atas composer, pilih perangkat/emulator di popover, lalu **Instal APK**.
+   Panel **Perangkat** (`/devices`, `mod+alt+d`, atau ikon titlebar) tetap bisa dibuka di folder mana pun untuk memilih target, menyalakan/menghentikan emulator, mengganti APK, lalu klik tombol yang sama.
 3. Plugin langsung menjalankan `adb install -r -t` lalu membuka aplikasinya di target terpilih; hasil sukses atau gagal ditampilkan di panel dan toast.
 
 Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan setelah plugin reload.
@@ -91,6 +91,7 @@ Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan 
 - **Waydroid FROZEN**: bila `waydroid status` menunjukkan `Container: FROZEN`, semua perintah ADB akan menggantung. Plugin menandai perangkat sebagai `Frozen` dan menampilkan petunjuk untuk menjalankan `sudo waydroid container unfreeze` atau membuka jendela Waydroid lalu refresh.
 - **Android Emulator**: daftar AVD dari `emulator -list-avds`; menyalakan AVD menjalankan `emulator -avd <nama> -gpu auto` (detached, jendela terlihat). Menghentikan AVD memakai `adb -s <serial> emu kill` setelah dialog konfirmasi.
 - **HP fisik**: terdeteksi dari `adb devices -l`; plugin hanya mengirim `adb install -r -t` ke HP saat kamu menekan **Instal APK**.
+- **Visibilitas pill**: pill composer hanya tampil bila folder workspace terdeteksi sebagai project aplikasi mobile Android — via plugin Gradle `com.android.application` (atau `android.application`/`applicationId`), `AndroidManifest.xml` dengan `<application>`, Flutter (`pubspec.yaml` + `android/`), React Native/Expo/Capacitor dengan `android/`, atau config Expo managed (`package.json` + `app.json`/`app.config.*`). Deteksi berjalan async dan di-cache per folder (15 detik, dicek ulang saat pill dirender lagi); folder non-mobile menyembunyikan pill tanpa mengganggu panel/command.
 - **Batas waktu**: `adb install` diberi waktu 5 menit (termasuk lewat ADB nirkabel) dan pembukaan aplikasi 30 detik; bila habis, panel menampilkan petunjuk pengecekan koneksi/layar/izin USB.
 - Daftar perangkat di-poll selama panel/popover terlihat (heartbeat 1 detik selama panel di-render; berhenti saat panel tidak terlihat).
 - `capabilities`: `process`, `server-write`.
@@ -100,7 +101,7 @@ Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan 
 ```sh
 cd /home/sayuti/Documents/projects/opencode-device-installer
 npm run bundle  # bangun init.js dari src/ + tanam versi
-npm run check   # syntax check + bundle --check + 35 unit/smoke test (node:test)
+npm run check   # syntax check + bundle --check + 36 unit/smoke test (node:test)
 ```
 
 Struktur:
@@ -114,7 +115,7 @@ src/prompt.js          penyusun teks untuk fitur Salin prompt (id/en, quoting pa
 src/input.js           helper mapping pointer/scroll + plan perintah input (pure)
 src/capture.js         helper capture screenshot PNG + parser PNG
 src/version.js         versi plugin dari __OPENCODE_PLUGIN_VERSION__ (ditampilkan di header panel)
-src/tools.js           resolve tool (adb/emulator/wd/waydroid), perintah aman
+src/tools.js           resolve tool (adb/emulator/wd/waydroid), perintah aman, deteksi project mobile
 src/state.js           state, polling perangkat, aksi nyalakan/instal, helper capture/input
 src/render.js          UI panel + popover pill
 scripts/build.mjs      bundler CommonJS -> init.js + validasi versi + --check

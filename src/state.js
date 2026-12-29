@@ -23,6 +23,7 @@ const {
 
 const PREVIEW_VISIBLE_MS = 4500;
 const SCROLL_THROTTLE_MS = 260;
+const MOBILE_PROJECT_TTL_MS = 15000;
 
 /**
  * @param {number} seconds
@@ -599,6 +600,72 @@ function createState(env) {
     else void loop();
   }
 
+  // --- Mobile project detection -------------------------------------------------------------
+
+  /** @type {Map<string, {mobile: boolean, status: string, kind: string, checkedAt: number, checking: boolean}>} */
+  const projectCache = new Map();
+
+  /**
+   * @param {string} directory
+   * @param {{mobile: boolean, status: string, kind: string, checkedAt: number, checking: boolean}} entry
+   */
+  function startProjectCheck(directory, entry) {
+    entry.checking = true;
+    schedule(() => {
+      Promise.resolve()
+        .then(() => tools.detectMobileProject(directory))
+        .then((res) => {
+          entry.checking = false;
+          if (state.disposed) return;
+          const ok = !!(res && res.ok);
+          const mobile = ok && !!res.mobile;
+          const nextStatus = ok ? "ready" : "error";
+          const changedProject = mobile !== entry.mobile || entry.status !== nextStatus;
+          entry.mobile = mobile;
+          entry.status = nextStatus;
+          entry.kind = ok && res && res.kind ? res.kind : "";
+          entry.checkedAt = Date.now();
+          if (changedProject) redraw();
+        })
+        .catch(() => {
+          entry.checking = false;
+          entry.status = "error";
+          entry.mobile = false;
+          entry.kind = "";
+          entry.checkedAt = Date.now();
+          if (!state.disposed) redraw();
+        });
+    });
+  }
+
+  /**
+   * Whether a workspace folder is a mobile app project (Android Gradle app or
+   * manifest, Flutter/React Native/Expo/Capacitor). The check is asynchronous:
+   * until it confirms a mobile project the composer pill stays hidden.
+   * @param {string} directory
+   * @returns {boolean}
+   */
+  function projectIsMobile(directory) {
+    const dir = typeof directory === "string" ? directory.replace(/\/+$/, "") : "";
+    if (!dir) return false;
+    let entry = projectCache.get(dir);
+    if (!entry) {
+      entry = { mobile: false, status: "idle", kind: "", checkedAt: 0, checking: false };
+      projectCache.set(dir, entry);
+    }
+    if (entry.checking) return entry.mobile;
+    if (!entry.checkedAt || Date.now() - entry.checkedAt > MOBILE_PROJECT_TTL_MS) {
+      if (projectCache.size > 24) {
+        for (const [key, value] of projectCache) {
+          if (key !== dir && !value.checking) projectCache.delete(key);
+          if (projectCache.size <= 12) break;
+        }
+      }
+      startProjectCheck(dir, entry);
+    }
+    return entry.mobile;
+  }
+
   // --- User actions ------------------------------------------------------------------------
 
   /** @param {string} id */
@@ -1142,6 +1209,7 @@ function createState(env) {
     state,
     selectedDevice,
     selectedApk,
+    projectIsMobile,
     refreshDevices,
     refreshApks,
     selectDevice,

@@ -24,6 +24,55 @@ const PROBE_SCRIPT = [
   'printf \'ENV_ANDROID_SDK_ROOT\\t%s\\n\' "${ANDROID_SDK_ROOT:-}"',
 ].join("\n");
 
+const MOBILE_PROJECT_SCRIPT = [
+  "dir=$1",
+  "findbin=${2:-find}",
+  "matches() {",
+  '  [ -f "$1" ] || return 1',
+  "  pat=$2",
+  '  while IFS= read -r line || [ -n "$line" ]; do',
+  '    case "$line" in',
+  '      *"$pat"*) return 0;;',
+  "    esac",
+  "  done < \"$1\"",
+  "  return 1",
+  "}",
+  '[ -n "$dir" ] && [ -d "$dir" ] || exit 1',
+  // 1) Android Gradle application plugin or applicationId in a module manifest.
+  "\"$findbin\" \"$dir\" -maxdepth 4 \\( -name .git -o -name node_modules -o -name build -o -name .gradle -o -name .idea -o -name .kotlin -o -name Pods -o -name .dart_tool -o -name vendor -o -name dist \\) -prune -o -type f \\( -name 'build.gradle' -o -name 'build.gradle.kts' -o -name 'settings.gradle' -o -name 'settings.gradle.kts' \\) -print 2>/dev/null | while IFS= read -r f; do",
+  '  if matches "$f" "com.android.application" || matches "$f" "android.application" || matches "$f" "applicationId"; then',
+  "    printf 'MOBILE\\tandroid-gradle\\n'",
+  "  fi",
+  "done",
+  // 2) AndroidManifest declaring an <application>.
+  "\"$findbin\" \"$dir\" -maxdepth 5 \\( -name .git -o -name node_modules -o -name build -o -name .gradle -o -name .idea -o -name .kotlin -o -name Pods -o -name .dart_tool -o -name vendor -o -name dist \\) -prune -o -type f -name AndroidManifest.xml -print 2>/dev/null | while IFS= read -r f; do",
+  '  if matches "$f" "<application"; then',
+  "    printf 'MOBILE\\tandroid-manifest\\n'",
+  "  fi",
+  "done",
+  // 3) Flutter app with an Android project folder.
+  'if [ -d "$dir/android" ] && [ -f "$dir/pubspec.yaml" ] && matches "$dir/pubspec.yaml" "flutter:"; then',
+  "  printf 'MOBILE\\tflutter\\n'",
+  "fi",
+  // 4) React Native / Expo / Capacitor with an Android project folder.
+  'if [ -d "$dir/android" ] && [ -f "$dir/package.json" ]; then',
+  "  if matches \"$dir/package.json\" '\"react-native\"' || matches \"$dir/package.json\" '\"expo\"' || matches \"$dir/package.json\" '\"@capacitor/android\"'; then",
+  "    printf 'MOBILE\\tandroid-js\\n'",
+  "  fi",
+  "fi",
+  // 5) Expo managed app config, and Capacitor config with android/.
+  'if [ -f "$dir/package.json" ] && matches "$dir/package.json" \'"expo"\'; then',
+  '  if [ -f "$dir/app.json" ] || [ -f "$dir/app.config.js" ] || [ -f "$dir/app.config.ts" ]; then',
+  "    printf 'MOBILE\\texpo\\n'",
+  "  fi",
+  "fi",
+  'if [ -d "$dir/android" ] && { [ -f "$dir/capacitor.config.json" ] || [ -f "$dir/capacitor.config.ts" ] || [ -f "$dir/capacitor.config.js" ]; }; then',
+  "  printf 'MOBILE\\tcapacitor\\n'",
+  "fi",
+  "printf 'OTHER\\n'",
+  "exit 0",
+].join("\n");
+
 /**
  * @param {unknown} err
  * @returns {string}
@@ -597,6 +646,34 @@ function createTools(Process) {
     return { ok: true, items: limited, error: "" };
   }
 
+  /**
+   * Detects whether a workspace folder is a mobile app project that can build
+   * an Android app (Android Gradle app module or application manifest,
+   * Flutter/React Native/Expo/Capacitor with Android, Expo managed config).
+   * @param {string} directory absolute workspace folder
+   * @returns {Promise<{ok: boolean, mobile: boolean, kind: string, error: string}>}
+   */
+  async function detectMobileProject(directory) {
+    const dir = typeof directory === "string" ? directory.replace(/\/+$/, "") : "";
+    const miss = { ok: false, mobile: false, kind: "", error: "Workspace directory is required" };
+    if (!dir || dir.charAt(0) !== "/") return miss;
+    const t = await resolve();
+    const res = await run(t.sh, ["-c", MOBILE_PROJECT_SCRIPT, "sh", dir, t.find], { timeout: 8 });
+    if (!res || !res.ok) {
+      return { ok: false, mobile: false, kind: "", error: resultError(res) };
+    }
+    const stdout = typeof res.stdout === "string" ? res.stdout : "";
+    let kind = "";
+    for (const line of stdout.split(/\r?\n/)) {
+      const parts = line.split("\t");
+      if (parts.length >= 2 && parts[0] === "MOBILE") {
+        kind = parts[1];
+        break;
+      }
+    }
+    return { ok: true, mobile: !!kind, kind, error: "" };
+  }
+
   return {
     resolve,
     run,
@@ -618,6 +695,7 @@ function createTools(Process) {
     startAvd,
     stopAvd,
     discoverApks,
+    detectMobileProject,
   };
 }
 
