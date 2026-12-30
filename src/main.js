@@ -138,6 +138,7 @@ module.exports = plugin.defineWindow((ctx) => {
         directory,
         props && props.width ? props.width : "",
         render.localeVersion(I18n),
+        env.state.wirelessVersion(),
         screenTextEditor && typeof screenTextEditor.Version === "function" ? screenTextEditor.Version() : "",
       ].join("|");
       return view.Memo("device-installer-panel", version, () => render.renderPanel(env, view, props));
@@ -224,7 +225,13 @@ module.exports = plugin.defineWindow((ctx) => {
     renderMenu(view, props) {
       const directory = props && props.directory ? props.directory : "";
       env.state.noteMenu(directory);
-      const version = [render.RENDER_REVISION, changed.Version(), directory, render.localeVersion(I18n)].join("|");
+      const version = [
+        render.RENDER_REVISION,
+        changed.Version(),
+        directory,
+        render.localeVersion(I18n),
+        env.state.wirelessVersion(),
+      ].join("|");
       return view.Memo("device-installer-pill-menu", version, () =>
         render.renderPillMenu(env, view, props)
       );

@@ -11,6 +11,9 @@ const {
   resolveSelection,
   isValidSerial,
   isValidAvdName,
+  parseAdbHostPort,
+  normalizePairingCode,
+  parseAdbMdnsConnect,
 } = require("./devices");
 const { buildInstallPrompt } = require("./prompt");
 const { resultError, INSTALL_TIMEOUT_SECONDS } = require("./tools");
@@ -96,6 +99,16 @@ function createState(env) {
       inputError: "",
     },
     action: { busy: false, message: "", error: "" },
+    wifi: {
+      pairing: false,
+      connecting: false,
+      pairMessage: "",
+      pairError: "",
+      connectMessage: "",
+      connectError: "",
+      panelOpen: true,
+      pillOpen: false,
+    },
     startingAvd: "",
     startingWaydroid: false,
     lastPanelAt: 0,
@@ -103,7 +116,66 @@ function createState(env) {
     backgroundStarted: false,
   };
 
-  /** @type {any | null} */
+  /**
+   * @param {string} initial
+   */
+  function createFieldEditor(initial) {
+    try {
+      const ctx = env.ctx;
+      if (ctx && typeof ctx.CreateEditor === "function") return ctx.CreateEditor(initial);
+    } catch {
+      // fall through to the in-memory editor
+    }
+    let text = String(initial || "");
+    let version = 0;
+    const listeners = new Set();
+    const notify = () => {
+      version += 1;
+      for (const cb of Array.from(listeners)) {
+        try {
+          cb(text);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    return {
+      Text: () => text,
+      SetText(value) {
+        text = String(value);
+        notify();
+      },
+      Version: () => version,
+      Focus() {},
+      Blur() {},
+      SelectAll() {},
+      Focused: () => false,
+      Insert(value) {
+        text += String(value);
+        notify();
+      },
+      Undo() {},
+      Redo() {},
+      Changed: {
+        Connect(cb) {
+          listeners.add(cb);
+          return {
+            Disconnect() {
+              listeners.delete(cb);
+            },
+          };
+        },
+      },
+    };
+  }
+
+  const wirelessEditors = {
+    pairAddress: createFieldEditor(""),
+    pairCode: createFieldEditor(""),
+    connectAddress: createFieldEditor(""),
+  };
+
+  /** @type {any[]} */
   let capture = null;
   let frameToken = 0;
   /** @type {any | null} */
@@ -112,6 +184,37 @@ function createState(env) {
 
   function redraw() {
     if (!state.disposed) changed.Fire();
+  }
+
+  /** @type {any[]} */
+  const wirelessEditorSubscriptions = [];
+  for (const key of ["pairAddress", "pairCode", "connectAddress"]) {
+    const editor = wirelessEditors[key];
+    try {
+      if (editor && editor.Changed && typeof editor.Changed.Connect === "function") {
+        wirelessEditorSubscriptions.push(
+          editor.Changed.Connect(() => {
+            redraw();
+          })
+        );
+      }
+    } catch {
+      // ignore host signal errors
+    }
+  }
+
+  /** @returns {number} */
+  function wirelessVersion() {
+    let total = 0;
+    for (const key of ["pairAddress", "pairCode", "connectAddress"]) {
+      const editor = wirelessEditors[key];
+      try {
+        if (editor && typeof editor.Version === "function") total += Number(editor.Version()) || 0;
+      } catch {
+        // ignore
+      }
+    }
+    return total;
   }
 
   function readSelection() {
@@ -898,6 +1001,145 @@ function createState(env) {
     }
   }
 
+  // --- Wireless ADB pairing and connect ----------------------------------------------------
+
+  /** @param {"panel" | "pill" | string} surface */
+  function toggleWireless(surface) {
+    const key = surface === "pill" ? "pillOpen" : "panelOpen";
+    state.wifi[key] = !state.wifi[key];
+    redraw();
+  }
+
+  /**
+   * @param {string} guid
+   * @returns {Promise<string>}
+   */
+  async function discoverWirelessConnect(guid) {
+    if (!guid || typeof tools.adbMdnsServices !== "function") return "";
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      if (state.disposed) return "";
+      try {
+        const res = await tools.adbMdnsServices();
+        if (state.disposed) return "";
+        if (res && res.ok) {
+          const text = [res.stdout || "", res.stderr || ""].filter(Boolean).join("\n");
+          const found = parseAdbMdnsConnect(text, guid);
+          if (found) return found;
+        }
+      } catch {
+        // discovery is best-effort; manual connect still works
+      }
+      if (attempt < 4) await sleep(0.7);
+    }
+    return "";
+  }
+
+  /** Pairs a phone with Android's wireless debugging pairing code. */
+  async function pairWireless() {
+    if (state.wifi.pairing) return;
+    const address = parseAdbHostPort(wirelessEditors.pairAddress.Text());
+    const code = normalizePairingCode(wirelessEditors.pairCode.Text());
+    state.wifi.pairMessage = "";
+    state.wifi.pairError = "";
+    if (!address) {
+      state.wifi.pairError = t("panel.wifi.invalidAddress");
+      Toast.Error(t("toast.adbPairFailed.title"), state.wifi.pairError);
+      redraw();
+      return;
+    }
+    if (!code) {
+      state.wifi.pairError = t("panel.wifi.invalidCode");
+      Toast.Error(t("toast.adbPairFailed.title"), state.wifi.pairError);
+      redraw();
+      return;
+    }
+    state.wifi.pairing = true;
+    redraw();
+    try {
+      const res = await tools.adbPair(address, code);
+      if (state.disposed) return;
+      if (!res || !res.ok) {
+        const detail = resultError(res || { ok: false, error: t("panel.wifi.pairFailed") });
+        state.wifi.pairError = detail;
+        Toast.Error(t("toast.adbPairFailed.title"), detail);
+        return;
+      }
+      wirelessEditors.pairCode.SetText("");
+      const discovered = await discoverWirelessConnect(res.guid || "");
+      if (state.disposed) return;
+      if (discovered) {
+        wirelessEditors.connectAddress.SetText(discovered);
+        state.wifi.connectError = "";
+        state.wifi.pairMessage = t("panel.wifi.pairSuccess", { hint: t("panel.wifi.pairSuccessAuto") });
+      } else {
+        state.wifi.pairMessage = t("panel.wifi.pairSuccess", { hint: t("panel.wifi.pairSuccessManual") });
+      }
+      state.wifi.pairError = "";
+      Toast.Success(t("toast.adbPaired.title"), address);
+      void refreshDevices({ quiet: true });
+    } catch (err) {
+      if (state.disposed) return;
+      const detail = String(err && err.message ? err.message : err);
+      state.wifi.pairError = detail;
+      Toast.Error(t("toast.adbPairFailed.title"), detail);
+    } finally {
+      state.wifi.pairing = false;
+      redraw();
+    }
+  }
+
+  /** Connects to a phone's wireless debugging endpoint and selects it when ready. */
+  async function connectWireless() {
+    if (state.wifi.connecting) return;
+    const address = parseAdbHostPort(wirelessEditors.connectAddress.Text());
+    state.wifi.connectMessage = "";
+    state.wifi.connectError = "";
+    if (!address) {
+      state.wifi.connectError = t("panel.wifi.invalidAddress");
+      Toast.Error(t("toast.adbConnectFailed.title"), state.wifi.connectError);
+      redraw();
+      return;
+    }
+    state.wifi.connecting = true;
+    redraw();
+    try {
+      const res = await tools.adbConnect(address);
+      if (state.disposed) return;
+      if (!res || !res.ok) {
+        const detail = resultError(res || { ok: false, error: t("panel.wifi.connectFailed") });
+        state.wifi.connectError = detail;
+        Toast.Error(t("toast.adbConnectFailed.title"), detail);
+        return;
+      }
+      wirelessEditors.connectAddress.SetText(address);
+      state.wifi.connectMessage = t("panel.wifi.connectSuccess", { address });
+      state.wifi.connectError = "";
+      Toast.Success(t("toast.adbConnected.title"), address);
+      await sleep(0.6);
+      if (state.disposed) return;
+      await refreshDevices({ quiet: true });
+      if (state.disposed) return;
+      let match = state.snapshot ? state.snapshot.all.find((d) => d.serial === address && d.running) : null;
+      if (!match) {
+        await refreshDevices({ quiet: true });
+        if (state.disposed) return;
+        match = state.snapshot ? state.snapshot.all.find((d) => d.serial === address && d.running) : null;
+      }
+      if (match) {
+        state.selectedId = match.id;
+        writeSelection({ deviceId: match.id });
+      }
+    } catch (err) {
+      if (state.disposed) return;
+      const detail = String(err && err.message ? err.message : err);
+      state.wifi.connectError = detail;
+      Toast.Error(t("toast.adbConnectFailed.title"), detail);
+    } finally {
+      state.wifi.connecting = false;
+      redraw();
+    }
+  }
+
   // --- Screen control ---------------------------------------------------------------------
 
   /**
@@ -1189,6 +1431,14 @@ function createState(env) {
     state.disposed = true;
     state.snapshot = null;
     screenPointer = null;
+    for (const sub of wirelessEditorSubscriptions) {
+      try {
+        if (sub && typeof sub.Disconnect === "function") sub.Disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    wirelessEditorSubscriptions.length = 0;
     frameToken += 1;
     state.screen.targetSerial = "";
     state.screen.targetKind = "";
@@ -1222,6 +1472,11 @@ function createState(env) {
     stopAvd,
     startWaydroid,
     connectWaydroid,
+    wirelessEditors,
+    wirelessVersion,
+    toggleWireless,
+    pairWireless,
+    connectWireless,
     screenPointerDown,
     screenPointerMove,
     screenPointerUp,

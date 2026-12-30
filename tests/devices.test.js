@@ -10,6 +10,11 @@ const {
   resolveSelection,
   isValidSerial,
   isValidAvdName,
+  parseAdbHostPort,
+  normalizePairingCode,
+  parseAdbPairResult,
+  parseAdbConnectResult,
+  parseAdbMdnsConnect,
   cleanModel,
 } = require("../src/devices");
 
@@ -31,6 +36,63 @@ const WAYDROID_STATUS = [
   "Session user:\tsayuti(1000)",
   "Wayland display:\twayland-0",
 ].join("\n");
+
+test("ADB wireless validators normalize endpoints and pairing codes", () => {
+  assert.equal(parseAdbHostPort(" 192.168.1.8:37123 "), "192.168.1.8:37123");
+  assert.equal(parseAdbHostPort("Pixel.Local:40001"), "pixel.local:40001");
+  assert.equal(parseAdbHostPort("[FD00::1]:5555"), "[fd00::1]:5555");
+  assert.equal(parseAdbHostPort("192.168.1.8"), "");
+  assert.equal(parseAdbHostPort(":5555"), "");
+  assert.equal(parseAdbHostPort("192.168.1.999:5555"), "");
+  assert.equal(parseAdbHostPort("192.168.1.8:0"), "");
+  assert.equal(parseAdbHostPort("192.168.1.8:70000"), "");
+  assert.equal(parseAdbHostPort("192.168.1.8:55; rm -rf /"), "");
+  assert.equal(parseAdbHostPort("host:abc"), "");
+  assert.equal(normalizePairingCode("123 456"), "123456");
+  assert.equal(normalizePairingCode("123-456"), "123456");
+  assert.equal(normalizePairingCode("12345"), "");
+  assert.equal(normalizePairingCode("12ab56"), "");
+});
+
+test("ADB pair/connect result parsers trust output text over exit code", () => {
+  const paired = parseAdbPairResult({
+    ok: true,
+    code: 0,
+    stdout: "Successfully paired to 192.168.1.8:37123 [guid=adb-ABC-123]",
+    stderr: "",
+  });
+  assert.equal(paired.ok, true);
+  assert.equal(paired.guid, "adb-ABC-123");
+  assert.match(paired.message, /Successfully paired/);
+
+  const failedPair = parseAdbPairResult({ ok: true, code: 0, stdout: "Failed: Wrong password", stderr: "" });
+  assert.equal(failedPair.ok, false);
+  assert.match(failedPair.message, /Wrong password/);
+
+  const connected = parseAdbConnectResult({ ok: true, code: 0, stdout: "already connected to 192.168.1.8:40001", stderr: "" });
+  assert.equal(connected.ok, true);
+
+  const failedConnect = parseAdbConnectResult({
+    ok: true,
+    code: 0,
+    stdout: "failed to connect to '192.168.1.8:5555': Connection refused",
+    stderr: "",
+  });
+  assert.equal(failedConnect.ok, false);
+  assert.match(failedConnect.message, /failed to connect/);
+});
+
+test("ADB mDNS parser finds the TLS connect endpoint for a paired guid", () => {
+  const text = [
+    "List of discovered mdns services",
+    "adb-ABC-123._adb-tls-connect._tcp.\tadb-ABC-123._adb-tls-connect._tcp.\t192.168.1.8:40001",
+    "adb-OTHER-999._adb-tls-connect._tcp.\tadb-OTHER-999._adb-tls-connect._tcp.\t192.168.1.9:5555",
+    "adb-ABC-123._adb-tls-pairing._tcp.\tadb-ABC-123._adb-tls-pairing._tcp.\t192.168.1.8:37123",
+  ].join("\n");
+  assert.equal(parseAdbMdnsConnect(text, "adb-ABC-123"), "192.168.1.8:40001");
+  assert.equal(parseAdbMdnsConnect(text, "adb-MISSING"), "");
+  assert.equal(parseAdbMdnsConnect(text, ""), "");
+});
 
 test("parseAdbDevices parses wired, wireless, emulator and offline records", () => {
   const devices = parseAdbDevices(ADB_TEXT);

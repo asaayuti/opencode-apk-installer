@@ -108,6 +108,75 @@ test("startAvd spawns a visible emulator window with SDK env and rejects bad nam
   assert.equal(spec.env.ANDROID_HOME, "/home/tester/Android/Sdk");
 });
 
+test("adbPair and adbConnect validate input, run adb directly and detect text failures", async () => {
+  const fake = createFakeProcess([
+    (spec) => (spec.program === "/bin/sh" ? PROBE : null),
+    (spec) =>
+      spec.program === "/usr/bin/adb" && spec.args[0] === "pair"
+        ? {
+            ok: true,
+            code: 0,
+            stdout: "Successfully paired to 192.168.1.8:37123 [guid=adb-ABC-123]",
+            stderr: "",
+          }
+        : null,
+    (spec) =>
+      spec.program === "/usr/bin/adb" && spec.args[0] === "mdns" && spec.args[1] === "services"
+        ? {
+            ok: true,
+            code: 0,
+            stdout:
+              "List of discovered mdns services\n" +
+              "adb-ABC-123._adb-tls-connect._tcp.\tadb-ABC-123._adb-tls-connect._tcp.\t192.168.1.8:40001",
+            stderr: "",
+          }
+        : null,
+    (spec) =>
+      spec.program === "/usr/bin/adb" && spec.args[0] === "connect" && spec.args[1] === "192.168.1.8:40001"
+        ? { ok: true, code: 0, stdout: "connected to 192.168.1.8:40001", stderr: "" }
+        : null,
+    (spec) =>
+      spec.program === "/usr/bin/adb" && spec.args[0] === "connect"
+        ? { ok: true, code: 0, stdout: "failed to connect to '192.168.1.8:5555': Connection refused", stderr: "" }
+        : null,
+  ]);
+  const tools = createTools(fake);
+
+  const badAddress = await tools.adbPair("192.168.1.8; rm -rf /", "123456");
+  assert.equal(badAddress.ok, false);
+  assert.match(badAddress.error, /address/i);
+  const badCode = await tools.adbPair("192.168.1.8:37123", "12ab56");
+  assert.equal(badCode.ok, false);
+  assert.match(badCode.error, /code/i);
+  assert.equal(fake.calls.some((c) => c.program === "/usr/bin/adb"), false);
+
+  const paired = await tools.adbPair("192.168.1.8:37123", "123 456");
+  assert.equal(paired.ok, true);
+  assert.equal(paired.guid, "adb-ABC-123");
+  const pairCall = fake.calls.find((c) => c.program === "/usr/bin/adb" && c.args[0] === "pair");
+  assert.deepEqual(pairCall.args, ["pair", "192.168.1.8:37123", "123456"]);
+
+  const mdns = await tools.adbMdnsServices();
+  assert.equal(mdns.ok, true);
+  const mdnsCall = fake.calls.find((c) => c.program === "/usr/bin/adb" && c.args[0] === "mdns");
+  assert.deepEqual(mdnsCall.args, ["mdns", "services"]);
+
+  const failed = await tools.adbConnect("192.168.1.8:5555");
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /failed to connect/);
+
+  const connected = await tools.adbConnect("192.168.1.8:40001");
+  assert.equal(connected.ok, true);
+  const connectCall = fake.calls.find(
+    (c) => c.program === "/usr/bin/adb" && c.args[0] === "connect" && c.args[1] === "192.168.1.8:40001"
+  );
+  assert.deepEqual(connectCall.args, ["connect", "192.168.1.8:40001"]);
+
+  const badConnect = await tools.adbConnect("192.168.1.8");
+  assert.equal(badConnect.ok, false);
+  assert.match(badConnect.error, /address/i);
+});
+
 test("detectMobileProject recognizes Android and cross-platform mobile projects", async (t) => {
   const findBin = ["/usr/bin/find", "/bin/find"].find((candidate) => fs.existsSync(candidate)) || "find";
   const probe = {

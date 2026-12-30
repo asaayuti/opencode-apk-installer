@@ -6,7 +6,7 @@ const ui = require("@opencode/ui");
 const { PLUGIN_VERSION } = require("./version");
 
 // Bumped when the rendered layout changes so Desktop invalidates memoized panel trees.
-const RENDER_REVISION = 8;
+const RENDER_REVISION = 10;
 
 /**
  * @param {any} I18n
@@ -97,6 +97,161 @@ function deviceGroup(titleKey, devices, emptyKey, errorText, compact, view, env)
     }
   }
   return ui.col({ w: "full", gap: compact ? 5 : 6 }, children);
+}
+
+// Wireless ADB pair/connect block shared by the side panel and pill popover.
+/**
+ * @param {any} env
+ * @param {string} text
+ * @param {boolean} isError
+ * @returns {any}
+ */
+function wirelessStatus(env, text, isError) {
+  if (!text) return null;
+  const t = translator(env);
+  return ui.text(isError ? t("panel.error.prefix", { detail: text }) : text, {
+    size: 11,
+    color: isError ? "status-danger" : "status-success",
+    wrap: true,
+    selectable: true,
+  });
+}
+
+/**
+ * Inline Wireless ADB pair/connect card used by the side panel and pill popover.
+ * @param {any} env
+ * @param {any} view
+ * @param {"panel" | "pill"} surface
+ * @returns {any}
+ */
+function wirelessCard(env, view, surface) {
+  const t = translator(env);
+  const api = env.state;
+  const s = api.state;
+  const w = s.wifi;
+  const editors = api.wirelessEditors;
+  const open = surface === "pill" ? !!w.pillOpen : !!w.panelOpen;
+  const pairBusy = !!w.pairing;
+  const connectBusy = !!w.connecting;
+
+  const children = [
+    ui.row({ w: "full", align: "center", gap: 7 }, [
+      ui.icon("connect", { size: 15, color: "icon-base" }),
+      ui.text(t("panel.wifi.title"), {
+        size: 12,
+        weight: "semibold",
+        color: "text-strong",
+        grow: 1,
+        truncate: true,
+        noWrap: true,
+      }),
+      ui.button({
+        key: "wifi-toggle-" + surface,
+        text: open ? t("panel.wifi.hide") : t("panel.wifi.show"),
+        icon: "connect",
+        variant: open ? "ghost" : "neutral",
+        size: "small",
+        pressed: open,
+        onPress: view.Handler(() => {
+          env.state.toggleWireless(surface);
+        }),
+      }),
+    ]),
+  ];
+
+  if (open) {
+    children.push(
+      ui.text(t("panel.wifi.help"), { size: 10.5, color: "text-weak", wrap: true }),
+      ui.text(t("panel.wifi.pairHeading"), { size: 11, weight: "semibold", color: "text-weak" }),
+      ui.field({
+        key: "wifi-pair-address-" + surface,
+        editor: editors.pairAddress,
+        w: "full",
+        label: t("panel.wifi.pairAddressLabel"),
+        placeholder: t("panel.wifi.pairAddressPlaceholder"),
+        clearable: editors.pairAddress.Text() !== "",
+        dir: "ltr",
+        onSubmit: view.Handler(() => {
+          try {
+            editors.pairCode.Focus();
+          } catch {
+            // focus is best-effort
+          }
+        }),
+      }),
+      ui.row({ w: "full", align: "center", gap: 6 }, [
+        ui.field({
+          key: "wifi-pair-code-" + surface,
+          editor: editors.pairCode,
+          grow: 1,
+          minW: 0,
+          label: t("panel.wifi.codeLabel"),
+          placeholder: t("panel.wifi.codePlaceholder"),
+          clearable: editors.pairCode.Text() !== "",
+          dir: "ltr",
+          onSubmit: view.Handler(() => {
+            return env.state.pairWireless();
+          }),
+        }),
+        ui.button({
+          key: "wifi-pair-" + surface,
+          text: pairBusy ? t("panel.wifi.pairing") : t("panel.wifi.pair"),
+          icon: "connect",
+          variant: "primary",
+          size: "normal",
+          loading: pairBusy,
+          disabled: pairBusy,
+          onPress: view.Handler(() => {
+            return env.state.pairWireless();
+          }),
+        }),
+      ]),
+      wirelessStatus(env, w.pairMessage, false),
+      wirelessStatus(env, w.pairError, true),
+      ui.text(t("panel.wifi.connectHeading"), { size: 11, weight: "semibold", color: "text-weak" }),
+      ui.field({
+        key: "wifi-connect-address-" + surface,
+        editor: editors.connectAddress,
+        w: "full",
+        label: t("panel.wifi.connectLabel"),
+        placeholder: t("panel.wifi.connectPlaceholder"),
+        clearable: editors.connectAddress.Text() !== "",
+        dir: "ltr",
+        onSubmit: view.Handler(() => {
+          return env.state.connectWireless();
+        }),
+      }),
+      ui.button({
+        key: "wifi-connect-" + surface,
+        w: "full",
+        text: connectBusy ? t("panel.wifi.connecting") : t("panel.wifi.connect"),
+        icon: "connect",
+        variant: "primary",
+        size: "normal",
+        loading: connectBusy,
+        disabled: connectBusy,
+        onPress: view.Handler(() => {
+          return env.state.connectWireless();
+        }),
+      }),
+      wirelessStatus(env, w.connectMessage, false),
+      wirelessStatus(env, w.connectError, true)
+    );
+  }
+
+  return ui.frame(
+    {
+      key: "wifi-card-" + surface,
+      w: "full",
+      gap: 8,
+      pad: 10,
+      radius: 10,
+      fill: "surface-1",
+      border: "border-weak",
+      borderWidth: 1,
+    },
+    children.filter(Boolean)
+  );
 }
 
 /**
@@ -369,6 +524,7 @@ function renderPanel(env, view, props) {
   children.push(ui.row({ w: "full", align: "center", gap: 8 }, headerChildren));
 
   children.push(selectedDeviceCard(env, view, dev));
+  children.push(wirelessCard(env, view, "panel"));
 
   // --- Device groups --------------------------------------------------------------------
   const devicesCardChildren = [];
@@ -704,6 +860,8 @@ function renderPillMenu(env, view, props) {
       }),
     ])
   );
+
+  children.push(wirelessCard(env, view, "pill"));
 
   if (!snapshot && s.devicesStatus === "loading") {
     children.push(

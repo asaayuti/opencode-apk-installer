@@ -5,6 +5,8 @@
 
 const SERIAL_RE = /^[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}$/;
 const AVD_NAME_RE = /^[A-Za-z0-9._-]{1,80}$/;
+const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+const HOSTNAME_RE = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 const ADB_STATES = [
   "device",
   "offline",
@@ -32,6 +34,153 @@ function isValidSerial(value) {
  */
 function isValidAvdName(value) {
   return typeof value === "string" && AVD_NAME_RE.test(value);
+}
+
+/**
+ * Normalizes an ADB wireless endpoint (`host:port` or `[ipv6]:port`).
+ * Returns an empty string when the value is not a usable endpoint.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function parseAdbHostPort(value) {
+  const raw = String(value === undefined || value === null ? "" : value).trim();
+  if (!raw || raw.length > 264 || /\s/.test(raw)) return "";
+  let host = "";
+  let portText = "";
+  if (raw.charAt(0) === "[") {
+    const end = raw.indexOf("]");
+    if (end < 2 || raw.charAt(end + 1) !== ":") return "";
+    const inner = raw.slice(1, end).toLowerCase();
+    if (!inner || !inner.includes(":") || !/^[0-9a-f:.]+$/.test(inner)) return "";
+    host = "[" + inner + "]";
+    portText = raw.slice(end + 2);
+  } else {
+    const colon = raw.lastIndexOf(":");
+    if (colon <= 0) return "";
+    host = raw.slice(0, colon).toLowerCase();
+    portText = raw.slice(colon + 1);
+    const ipv4 = IPV4_RE.exec(host);
+    if (ipv4) {
+      for (let i = 1; i <= 4; i += 1) {
+        if (Number(ipv4[i]) > 255) return "";
+      }
+    } else if (!HOSTNAME_RE.test(host)) {
+      return "";
+    }
+  }
+  if (!/^\d{1,5}$/.test(portText)) return "";
+  const port = Number(portText);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return "";
+  return host + ":" + port;
+}
+
+/**
+ * Strips spacing/dashes and accepts Android's 6-digit wireless pairing code.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function normalizePairingCode(value) {
+  const code = String(value === undefined || value === null ? "" : value).replace(/[\s-]+/g, "");
+  return /^\d{6}$/.test(code) ? code : "";
+}
+
+/**
+ * @param {any} res
+ * @returns {string}
+ */
+function adbResultText(res) {
+  if (!res) return "";
+  const parts = [];
+  if (typeof res.stdout === "string" && res.stdout.trim()) parts.push(res.stdout.trim());
+  if (typeof res.stderr === "string" && res.stderr.trim()) parts.push(res.stderr.trim());
+  if (parts.length === 0 && res.error) parts.push(String(res.error).trim());
+  return parts.join("\n").trim();
+}
+
+/**
+ * @param {string} text
+ * @param {RegExp} pattern
+ * @returns {string}
+ */
+function firstMatchingLine(text, pattern) {
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed && pattern.test(trimmed)) return trimmed.slice(0, 400);
+  }
+  return "";
+}
+
+/**
+ * Parses `adb pair` output. ADB can exit 0 on a failed pairing, so the text wins.
+ * @param {any} res
+ * @returns {{ok: boolean, guid: string, message: string}}
+ */
+function parseAdbPairResult(res) {
+  const text = adbResultText(res);
+  const guidMatch = /\[guid=([^\]\s]+)\]/i.exec(text) || /\bguid=([^\s\]]+)/i.exec(text);
+  const guid = guidMatch ? guidMatch[1] : "";
+  const failed =
+    !res ||
+    res.ok !== true ||
+    res.timedOut === true ||
+    /(^|\n)\s*(failed|error|cannot|unable)\b/i.test(text);
+  if (!failed && /successfully paired/i.test(text)) {
+    return {
+      ok: true,
+      guid,
+      message: firstMatchingLine(text, /successfully paired/i) || "Successfully paired",
+    };
+  }
+  const detail =
+    firstMatchingLine(text, /fail|error|cannot|unable|refused|timeout|timed out|invalid|wrong/i) ||
+    firstMatchingLine(text, /./) ||
+    (res && res.timedOut ? "Command timed out" : "Pairing failed");
+  return { ok: false, guid: "", message: detail };
+}
+
+/**
+ * Parses `adb connect` output. ADB can exit 0 on a failed connect, so the text wins.
+ * @param {any} res
+ * @returns {{ok: boolean, message: string}}
+ */
+function parseAdbConnectResult(res) {
+  const text = adbResultText(res);
+  const failure = firstMatchingLine(
+    text,
+    /failed to connect|failed to authenticate|cannot connect|unable to connect|connection refused|no route|timed out|error:/i
+  );
+  const success = firstMatchingLine(text, /^(already\s+)?connected to\b/i);
+  if (res && res.ok === true && res.timedOut !== true && success && !failure) {
+    return { ok: true, message: success };
+  }
+  const detail =
+    failure ||
+    firstMatchingLine(text, /./) ||
+    (res && res.timedOut ? "Command timed out" : "Connection failed");
+  return { ok: false, message: detail };
+}
+
+/**
+ * Finds the TLS connect endpoint advertised for a just-paired device.
+ * @param {string} text
+ * @param {string} guid
+ * @returns {string}
+ */
+function parseAdbMdnsConnect(text, guid) {
+  const wanted = String(guid || "").trim();
+  if (!wanted) return "";
+  for (const line of String(text || "").split(/\r?\n/)) {
+    if (!/_adb-tls-connect\._tcp/i.test(line)) continue;
+    const tokens = line.trim().split(/\s+/);
+    const instance = tokens[0] || "";
+    const matches = instance === wanted || instance.indexOf(wanted + ".") === 0 || tokens.indexOf(wanted) >= 0;
+    if (!matches) continue;
+    for (let i = tokens.length - 1; i >= 1; i -= 1) {
+      const endpoint = parseAdbHostPort(tokens[i]);
+      if (endpoint) return endpoint;
+    }
+  }
+  return "";
 }
 
 /**
@@ -425,6 +574,11 @@ function kindOf(kind) {
 module.exports = {
   isValidSerial,
   isValidAvdName,
+  parseAdbHostPort,
+  normalizePairingCode,
+  parseAdbPairResult,
+  parseAdbConnectResult,
+  parseAdbMdnsConnect,
   cleanModel,
   parseAdbDevices,
   parseWaydroidStatus,

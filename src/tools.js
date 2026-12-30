@@ -3,7 +3,14 @@
 
 "use strict";
 
-const { isValidSerial, isValidAvdName } = require("./devices");
+const {
+  isValidSerial,
+  isValidAvdName,
+  parseAdbHostPort,
+  normalizePairingCode,
+  parseAdbPairResult,
+  parseAdbConnectResult,
+} = require("./devices");
 const { keyCodeFor, planInputText, MAX_INPUT_TEXT_LENGTH } = require("./input");
 
 // adb install of a release APK over wireless ADB can take minutes.
@@ -214,6 +221,60 @@ function createTools(Process) {
   async function adbDevices() {
     const t = await resolve();
     return run(t.adb, ["devices", "-l"], { timeout: 6 });
+  }
+
+  /** @returns {Promise<any>} */
+  async function adbMdnsServices() {
+    const t = await resolve();
+    return run(t.adb, ["mdns", "services"], { timeout: 6 });
+  }
+
+  /**
+   * Pairs a phone using Android's wireless debugging pairing endpoint and code.
+   * @param {unknown} address host:port shown in "Pair device with pairing code"
+   * @param {unknown} code 6-digit pairing code
+   * @returns {Promise<any>}
+   */
+  async function adbPair(address, code) {
+    const target = parseAdbHostPort(address);
+    const pairingCode = normalizePairingCode(code);
+    if (!target) {
+      return { ok: false, error: "Invalid ADB pairing address", stdout: "", stderr: "" };
+    }
+    if (!pairingCode) {
+      return { ok: false, error: "Invalid ADB pairing code", stdout: "", stderr: "" };
+    }
+    const t = await resolve();
+    const res = await run(t.adb, ["pair", target, pairingCode], { timeout: 20 });
+    const parsed = parseAdbPairResult(res);
+    return {
+      ...res,
+      ok: parsed.ok,
+      error: parsed.ok ? "" : parsed.message,
+      pairMessage: parsed.message,
+      guid: parsed.guid,
+    };
+  }
+
+  /**
+   * Connects to a phone's wireless debugging (TLS) endpoint.
+   * @param {unknown} address host:port shown on the Wireless debugging screen
+   * @returns {Promise<any>}
+   */
+  async function adbConnect(address) {
+    const target = parseAdbHostPort(address);
+    if (!target) {
+      return { ok: false, error: "Invalid ADB connect address", stdout: "", stderr: "" };
+    }
+    const t = await resolve();
+    const res = await run(t.adb, ["connect", target], { timeout: 15 });
+    const parsed = parseAdbConnectResult(res);
+    return {
+      ...res,
+      ok: parsed.ok,
+      error: parsed.ok ? "" : parsed.message,
+      connectMessage: parsed.message,
+    };
   }
 
   /** @returns {Promise<any>} */
@@ -678,6 +739,9 @@ function createTools(Process) {
     resolve,
     run,
     adbDevices,
+    adbMdnsServices,
+    adbPair,
+    adbConnect,
     listAvds,
     emuAvdName,
     waydroidStatus,

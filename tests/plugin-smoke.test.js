@@ -225,6 +225,29 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
       if (spec.program === "/usr/bin/adb" && spec.args[0] === "devices") {
         return { ok: true, code: 0, stdout: ADB_TEXT, stderr: "", timedOut: false };
       }
+      if (spec.program === "/usr/bin/adb" && spec.args[0] === "pair") {
+        return {
+          ok: true,
+          code: 0,
+          stdout: "Successfully paired to " + spec.args[1] + " [guid=adb-ABC-123]",
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (spec.program === "/usr/bin/adb" && spec.args[0] === "mdns") {
+        return {
+          ok: true,
+          code: 0,
+          stdout:
+            "List of discovered mdns services\n" +
+            "adb-ABC-123._adb-tls-connect._tcp.\tadb-ABC-123._adb-tls-connect._tcp.\t192.168.1.8:40001",
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (spec.program === "/usr/bin/adb" && spec.args[0] === "connect") {
+        return { ok: true, code: 0, stdout: "connected to " + spec.args[1], stderr: "", timedOut: false };
+      }
       if (spec.program.endsWith("/emulator/emulator") && spec.args[0] === "-list-avds") {
         return { ok: true, code: 0, stdout: "Medium_Phone\nPixel_6_API36\n", stderr: "", timedOut: false };
       }
@@ -540,6 +563,54 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
   // Copy prompt action uses System.CopyText (smoke: no throw).
   const copyButtons = findNodes(panelTree, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "copy-prompt", []);
   assert.equal(copyButtons.length, 1);
+
+  // Wireless ADB: invalid input stays local, valid pair discovers connect address, connect fills status.
+  assert.ok(panelTexts.includes("Wireless ADB"));
+  assert.ok(editors.length >= 4, "expected screen + wireless editors");
+  const pairAddressField = findNodes(
+    panelTree,
+    (n) => n.kind === "field" && n.args[0] && n.args[0].key === "wifi-pair-address-panel",
+    []
+  );
+  assert.equal(pairAddressField.length, 1);
+  const pairButtons = findNodes(
+    panelTree,
+    (n) => n.kind === "button" && n.args[0] && n.args[0].key === "wifi-pair-panel",
+    []
+  );
+  assert.equal(pairButtons.length, 1);
+  editors[1].SetText("not-an-address");
+  editors[2].SetText("123456");
+  await pairButtons[0].args[0].onPress({});
+  assert.equal(fakeProcess.calls.some((c) => c.args[0] === "pair"), false);
+  let afterPair = registered.panels[0].render(view, props);
+  assert.ok(collectTexts(afterPair, []).some((text) => text.includes("valid IP:port")));
+
+  editors[1].SetText("192.168.1.8:37123");
+  editors[2].SetText("123 456");
+  await pairButtons[0].args[0].onPress({});
+  const pairCall = fakeProcess.calls.find((c) => c.program === "/usr/bin/adb" && c.args[0] === "pair");
+  assert.ok(pairCall, "adb pair was not invoked");
+  assert.deepEqual(pairCall.args, ["pair", "192.168.1.8:37123", "123456"]);
+  assert.equal(editors[2].Text(), "");
+  assert.equal(editors[3].Text(), "192.168.1.8:40001");
+  const mdnsCall = fakeProcess.calls.find((c) => c.program === "/usr/bin/adb" && c.args[0] === "mdns");
+  assert.deepEqual(mdnsCall.args, ["mdns", "services"]);
+  afterPair = registered.panels[0].render(view, props);
+  assert.ok(collectTexts(afterPair, []).some((text) => text.includes("Paired successfully")));
+
+  const connectButtons = findNodes(
+    afterPair,
+    (n) => n.kind === "button" && n.args[0] && n.args[0].key === "wifi-connect-panel",
+    []
+  );
+  assert.equal(connectButtons.length, 1);
+  await connectButtons[0].args[0].onPress({});
+  const connectCall = fakeProcess.calls.find((c) => c.program === "/usr/bin/adb" && c.args[0] === "connect");
+  assert.ok(connectCall, "adb connect was not invoked");
+  assert.deepEqual(connectCall.args, ["connect", "192.168.1.8:40001"]);
+  const afterConnect = registered.panels[0].render(view, props);
+  assert.ok(collectTexts(afterConnect, []).some((text) => text.includes("Connected to 192.168.1.8:40001")));
 
   // Dispose cleanly so the background polling loop stops.
   disposing.Fire();

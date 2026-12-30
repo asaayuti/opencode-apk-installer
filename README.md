@@ -5,6 +5,7 @@ Plugin GUI (contract 1.21) untuk OpenCode Desktop yang membantu memasang APK lan
 - **Pill di composer** (`Instal → <nama device>`): hanya muncul di folder project aplikasi mobile yang bisa build Android (project Android Gradle dengan plugin `com.android.application`/`AndroidManifest.xml`, Flutter, React Native, Expo, atau Capacitor); klik, pilih target, klik **Instal APK**.
 - **Panel Perangkat** (`/devices`, `mod+alt+d`, ikon di titlebar, atau menu `+` tab sesi):
   - daftar **HP** dari ADB (USB / ADB nirkabel / mDNS),
+  - **ADB nirkabel** — form **Pair** (IP:port pairing + kode 6 digit) dan **Connect** (IP:port dari layar Wireless debugging); juga tersedia lewat tombol **Pair / Connect** di popover pill,
   - daftar **Android Emulator (AVD)** — yang sedang jalan maupun yang masih mati (bisa dinyalakan dari panel, dengan jendela emulator terlihat, tanpa `-no-window`),
   - **Waydroid** — status sesi/container via `wd`, tombol nyalakan/hubungkan ADB,
   - **daftar APK di workspace** (terbaru otomatis terpilih, bisa diganti),
@@ -91,6 +92,7 @@ Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan 
 - **Waydroid FROZEN**: bila `waydroid status` menunjukkan `Container: FROZEN`, semua perintah ADB akan menggantung. Plugin menandai perangkat sebagai `Frozen` dan menampilkan petunjuk untuk menjalankan `sudo waydroid container unfreeze` atau membuka jendela Waydroid lalu refresh.
 - **Android Emulator**: daftar AVD dari `emulator -list-avds`; menyalakan AVD menjalankan `emulator -avd <nama> -gpu auto` (detached, jendela terlihat). Menghentikan AVD memakai `adb -s <serial> emu kill` setelah dialog konfirmasi.
 - **HP fisik**: terdeteksi dari `adb devices -l`; plugin hanya mengirim `adb install -r -t` ke HP saat kamu menekan **Instal APK**.
+- **ADB nirkabel (Pair / Connect)**: aktifkan **Wireless debugging** di HP (Developer options), lalu isi alamat pairing (`IP:port` dari dialog *Pair device with pairing code*) dan kode 6 digit; plugin menjalankan `adb pair <alamat> <kode>`. Setelah pairing berhasil, plugin mencari endpoint connect yang cocok lewat `adb mdns services` dan mengisi alamat connect otomatis (bisa juga diisi manual dari layar Wireless debugging), lalu **Connect** menjalankan `adb connect <alamat>` dan memilih HP yang baru terhubung. Input divalidasi sebelum menyentuh `adb`; output `Failed`/`failed to connect` tetap dianggap gagal walau exit code 0.
 - **Visibilitas pill**: pill composer hanya tampil bila folder workspace terdeteksi sebagai project aplikasi mobile Android — via plugin Gradle `com.android.application` (atau `android.application`/`applicationId`), `AndroidManifest.xml` dengan `<application>`, Flutter (`pubspec.yaml` + `android/`), React Native/Expo/Capacitor dengan `android/`, atau config Expo managed (`package.json` + `app.json`/`app.config.*`). Deteksi berjalan async dan di-cache per folder (15 detik, dicek ulang saat pill dirender lagi); folder non-mobile menyembunyikan pill tanpa mengganggu panel/command.
 - **Batas waktu**: `adb install` diberi waktu 5 menit (termasuk lewat ADB nirkabel) dan pembukaan aplikasi 30 detik; bila habis, panel menampilkan petunjuk pengecekan koneksi/layar/izin USB.
 - Daftar perangkat di-poll selama panel/popover terlihat (heartbeat 1 detik selama panel di-render; berhenti saat panel tidak terlihat).
@@ -101,7 +103,7 @@ Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan 
 ```sh
 cd /home/sayuti/Documents/projects/opencode-device-installer
 npm run bundle  # bangun init.js dari src/ + tanam versi
-npm run check   # syntax check + bundle --check + 36 unit/smoke test (node:test)
+npm run check   # syntax check + bundle --check + 40 unit/smoke test (node:test)
 ```
 
 Struktur:
