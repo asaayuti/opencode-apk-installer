@@ -1,6 +1,6 @@
 {
   "name": "opencode-apk-installer",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "OpenCode Desktop plugin: pick a phone, Waydroid, or Android Emulator, then install and launch an APK directly on the selected device from the composer.",
   "type": "commonjs",
   "license": "MIT",

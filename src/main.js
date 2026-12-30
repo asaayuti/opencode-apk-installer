@@ -171,6 +171,40 @@ module.exports = plugin.defineWindow((ctx) => {
     },
   });
 
+  // --- Settings page ---------------------------------------------------------------------
+
+  if (typeof ctx.AddSettingsPage === "function") {
+    ctx.AddSettingsPage({
+      id: "settings",
+      title: t("settings.title"),
+      description: t("settings.description"),
+      icon: "device",
+      entries: [
+        {
+          id: "titlebar-item",
+          title: t("settings.titlebar.title"),
+          description: t("settings.titlebar.description"),
+          keywords: "titlebar item pill show hide toggle rune",
+        },
+        {
+          id: "composer-pill",
+          title: t("settings.composer.title"),
+          description: t("settings.composer.description"),
+          keywords: "composer pill install apk show hide toggle",
+        },
+      ],
+      render(view) {
+        const version = [
+          render.RENDER_REVISION,
+          changed.Version(),
+          env.state.preferencesVersion(),
+          render.localeVersion(I18n),
+        ].join("|");
+        return view.Memo("device-installer-settings", version, () => render.renderSettings(env, view));
+      },
+    });
+  }
+
   // --- Titlebar --------------------------------------------------------------------------
 
   ctx.AddTitlebarItem({
@@ -178,6 +212,7 @@ module.exports = plugin.defineWindow((ctx) => {
     show() {
       changed.Version();
       render.localeVersion(I18n);
+      if (!env.state.titlebarItemVisible()) return null;
       let visible = false;
       try {
         const id = routedSessionId();
@@ -205,6 +240,7 @@ module.exports = plugin.defineWindow((ctx) => {
     show(props) {
       changed.Version();
       render.localeVersion(I18n);
+      if (!env.state.composerPillVisible()) return null;
       const directory = props && typeof props.directory === "string" ? props.directory : "";
       if (!env.state.projectIsMobile(directory)) return null;
       const dev = env.state.selectedDevice();

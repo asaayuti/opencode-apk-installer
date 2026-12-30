@@ -42,14 +42,21 @@ function createSignal() {
 }
 
 function createStore(initial) {
-  const state = { value: initial };
+  const state = { value: initial, version: 0 };
+  const changed = createSignal();
   return {
     Get() {
       return state.value;
     },
     Set(value) {
       state.value = value;
+      state.version += 1;
+      changed.Fire(value);
     },
+    Version() {
+      return state.version;
+    },
+    Changed: changed,
   };
 }
 
@@ -138,7 +145,7 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
   const bundle = fs.readFileSync(path.join(__dirname, "..", "init.js"), "utf8");
   assert.ok(bundle.includes("const __OPENCODE_PLUGIN_VERSION__ = " + JSON.stringify(pkgVersion)));
 
-  const registered = { panels: [], pills: [], commands: [], titlebar: [], menu: [] };
+  const registered = { panels: [], pills: [], commands: [], titlebar: [], menu: [], settings: [] };
   const toasts = [];
   const requestAsyncCalls = [];
   const composer = { setText: null, focused: 0 };
@@ -470,6 +477,10 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
       registered.menu.push(spec);
       return { Withdraw() {} };
     },
+    AddSettingsPage(spec) {
+      registered.settings.push(spec);
+      return { Withdraw() {} };
+    },
   };
 
   const plugin = require("../init.js");
@@ -491,6 +502,9 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
   assert.deepEqual(registered.commands.map((c) => c.id).sort(), ["install", "open"]);
   assert.equal(registered.menu.length, 1);
   assert.equal(registered.menu[0].menu, "session.panel");
+  assert.equal(registered.settings.length, 1);
+  assert.equal(registered.settings[0].id, "settings");
+  assert.deepEqual(registered.settings[0].entries.map((entry) => entry.id), ["titlebar-item", "composer-pill"]);
 
   const view = {
     Memo(_key, _version, build) {
@@ -525,6 +539,34 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
   const pillView = registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/work" });
   assert.equal(pillView.label, "Install → Waydroid");
   assert.equal(pillView.icon, "waydroid");
+
+  // Settings page toggles the titlebar item and the composer pill independently.
+  let settingsTree = registered.settings[0].render(view, {});
+  const settingsRows = findNodes(settingsTree, (n) => n.kind === "settingsRow", []);
+  assert.deepEqual(settingsRows.map((row) => row.args[0].id), ["titlebar-item", "composer-pill"]);
+  let titlebarSwitch = findNodes(settingsTree, (n) => n.kind === "switch" && n.args[0] && n.args[0].key === "titlebar-item-toggle", [])[0];
+  let composerSwitch = findNodes(settingsTree, (n) => n.kind === "switch" && n.args[0] && n.args[0].key === "composer-pill-toggle", [])[0];
+  assert.equal(titlebarSwitch.args[0].checked, true);
+  assert.equal(composerSwitch.args[0].checked, true);
+  assert.ok(registered.titlebar[0].show());
+
+  titlebarSwitch.args[0].onChange({ checked: false });
+  assert.equal(registered.titlebar[0].show(), null);
+  assert.ok(registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/work" }));
+  settingsTree = registered.settings[0].render(view, {});
+  titlebarSwitch = findNodes(settingsTree, (n) => n.kind === "switch" && n.args[0] && n.args[0].key === "titlebar-item-toggle", [])[0];
+  composerSwitch = findNodes(settingsTree, (n) => n.kind === "switch" && n.args[0] && n.args[0].key === "composer-pill-toggle", [])[0];
+  assert.equal(titlebarSwitch.args[0].checked, false);
+  titlebarSwitch.args[0].onChange({ checked: true });
+  assert.ok(registered.titlebar[0].show());
+
+  composerSwitch.args[0].onChange({ checked: false });
+  assert.equal(registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/work" }), null);
+  assert.equal(registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/plain" }), null);
+  composerSwitch = findNodes(registered.settings[0].render(view, {}), (n) => n.kind === "switch" && n.args[0] && n.args[0].key === "composer-pill-toggle", [])[0];
+  assert.equal(composerSwitch.args[0].checked, false);
+  composerSwitch.args[0].onChange({ checked: true });
+  assert.ok(registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/work" }));
 
   // Non-mobile workspaces keep the pill hidden, including a missing directory prop.
   assert.equal(registered.pills[0].show({ sessionId: "ses_test", directory: "/tmp/plain" }), null);

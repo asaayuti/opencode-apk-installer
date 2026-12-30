@@ -6,7 +6,7 @@ const ui = require("@opencode/ui");
 const { PLUGIN_VERSION } = require("./version");
 
 // Bumped when the rendered layout changes so Desktop invalidates memoized panel trees.
-const RENDER_REVISION = 13;
+const RENDER_REVISION = 14;
 
 /**
  * @param {any} I18n
@@ -1044,10 +1044,65 @@ function renderPillMenu(env, view, props) {
   );
 }
 
+/**
+ * Settings page: show or hide the plugin's titlebar item and composer pill.
+ * @param {any} env
+ * @param {any} view
+ */
+function renderSettings(env, view) {
+  const t = translator(env);
+  const titlebarItem = env.state.titlebarItemVisible();
+  const composerPill = env.state.composerPillVisible();
+  return ui.col(
+    {
+      key: "device-installer-settings-page",
+      w: "full",
+      gap: 14,
+      py: 4,
+    },
+    [
+      ui.settingsList({ key: "device-installer-surface-settings", title: t("settings.section") }, [
+        ui.settingsRow(
+          {
+            id: "titlebar-item",
+            title: t("settings.titlebar.title"),
+            description: t("settings.titlebar.description"),
+          },
+          ui.switch({
+            key: "titlebar-item-toggle",
+            label: t("settings.titlebar.title"),
+            checked: titlebarItem,
+            onChange: (event) => {
+              env.state.setTitlebarItemVisible(!!(event && event.checked));
+            },
+          })
+        ),
+        ui.settingsRow(
+          {
+            id: "composer-pill",
+            title: t("settings.composer.title"),
+            description: t("settings.composer.description"),
+          },
+          ui.switch({
+            key: "composer-pill-toggle",
+            label: t("settings.composer.title"),
+            checked: composerPill,
+            onChange: (event) => {
+              env.state.setComposerPillVisible(!!(event && event.checked));
+            },
+          })
+        ),
+      ]),
+      ui.text(t("settings.hint"), { size: 12, color: "text-weak", wrap: true }),
+    ]
+  );
+}
+
 module.exports = {
   RENDER_REVISION,
   renderPanel,
   renderPillMenu,
+  renderSettings,
   localeVersion,
   iconForKind,
   formatBytes,

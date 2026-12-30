@@ -66,6 +66,7 @@ function createState(env) {
   const t = (key, vars) => I18n.T(key, vars);
   const selectionStore = Store.Value("selection", { deviceId: "", apkPath: "" });
   const initialSelection = selectionStore.Get() || {};
+  const preferencesStore = Store.Value("preferences", { titlebarItem: true, composerPill: true });
 
   const state = {
     disposed: false,
@@ -190,8 +191,60 @@ function createState(env) {
     if (!state.disposed) changed.Fire();
   }
 
+  function readPreferences() {
+    const current = preferencesStore.Get() || {};
+    return {
+      titlebarItem: current.titlebarItem !== false,
+      composerPill: current.composerPill !== false,
+    };
+  }
+
+  function writePreferences(patch) {
+    const current = readPreferences();
+    preferencesStore.Set({
+      titlebarItem: patch.titlebarItem !== undefined ? !!patch.titlebarItem : current.titlebarItem,
+      composerPill: patch.composerPill !== undefined ? !!patch.composerPill : current.composerPill,
+    });
+    redraw();
+  }
+
+  function titlebarItemVisible() {
+    return readPreferences().titlebarItem;
+  }
+
+  function composerPillVisible() {
+    return readPreferences().composerPill;
+  }
+
+  function setTitlebarItemVisible(value) {
+    writePreferences({ titlebarItem: !!value });
+  }
+
+  function setComposerPillVisible(value) {
+    writePreferences({ composerPill: !!value });
+  }
+
+  function preferencesVersion() {
+    try {
+      return typeof preferencesStore.Version === "function" ? Number(preferencesStore.Version()) || 0 : 0;
+    } catch {
+      return 0;
+    }
+  }
+
   /** @type {any[]} */
   const wirelessEditorSubscriptions = [];
+  try {
+    if (preferencesStore.Changed && typeof preferencesStore.Changed.Connect === "function") {
+      wirelessEditorSubscriptions.push(
+        preferencesStore.Changed.Connect(() => {
+          redraw();
+        })
+      );
+    }
+  } catch {
+    // ignore host signal errors
+  }
   for (const key of ["pairAddress", "pairCode", "connectAddress"]) {
     const editor = wirelessEditors[key];
     try {
@@ -1660,6 +1713,11 @@ function createState(env) {
     connectWaydroid,
     wirelessEditors,
     wirelessVersion,
+    titlebarItemVisible,
+    composerPillVisible,
+    setTitlebarItemVisible,
+    setComposerPillVisible,
+    preferencesVersion,
     toggleWireless,
     pairWireless,
     connectWireless,

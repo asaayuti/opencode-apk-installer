@@ -11,6 +11,7 @@ Plugin GUI (contract 1.21) untuk OpenCode Desktop yang membantu memasang APK lan
   - **daftar APK di workspace** (terbaru otomatis terpilih, bisa diganti),
   - tombol **Instal APK** (pasang lalu buka) + **Salin prompt**.
 - Panel tidak menampilkan preview layar perangkat; panel hanya berisi pemilih target, status perangkat, aksi lifecycle, daftar APK, dan aksi instal APK.
+- **Halaman Settings › APK Installer**: dua switch untuk menyalakan/mematikan **Titlebar item** (pill plugin di ujung titlebar OpenCode/Rune) dan **Composer pill** (pill `Instal` di atas composer) secara terpisah. Pilihan disimpan global di store `preferences`; menyembunyikan pill tidak menghapus akses ke panel (`/devices`, command palette, menu panel sesi).
 
 Instalasi dijalankan langsung oleh plugin dengan `adb install -r -t`, lalu aplikasi dibuka lewat package dan launcher activity dari APK (`aapt dump badging` + `am start -n`, fallback `monkey`); untuk Waydroid semua perintah ADB lewat `~/.local/bin/wd` (lock global) dan tidak boleh menghentikan sesi; untuk emulator tidak boleh headless.
 
@@ -93,7 +94,7 @@ Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan 
 - **Android Emulator**: daftar AVD dari `emulator -list-avds`; menyalakan AVD menjalankan `emulator -avd <nama> -gpu auto` (detached, jendela terlihat). Menghentikan AVD memakai `adb -s <serial> emu kill` setelah dialog konfirmasi.
 - **HP fisik**: terdeteksi dari `adb devices -l`; plugin hanya mengirim `adb install -r -t` ke HP saat kamu menekan **Instal APK**.
 - **ADB nirkabel (Pair / Connect / Disconnect)**: aktifkan **Wireless debugging** di HP (Developer options), lalu isi alamat pairing (`IP:port` dari dialog *Pair device with pairing code*) dan kode 6 digit; plugin menjalankan `adb pair <alamat> <kode>`. Setelah pairing berhasil, plugin mencari endpoint connect yang cocok lewat `adb mdns services` dan mengisi alamat connect otomatis (bisa juga diisi manual dari layar Wireless debugging), lalu **Connect** menjalankan `adb connect <alamat>` dan memilih HP yang baru terhubung. Tombol **Disconnect** ada di baris tiap HP ADB nirkabel dan menjalankan `adb disconnect <serial>` untuk serial `host:port` atau `adb disconnect` tanpa argumen untuk serial mDNS. Setelah disconnect, baris HP tetap tampil sebagai **Disconnected** dengan tombol **Connect** selama sesi plugin; baris hilang setelah Connect berhasil atau plugin di-reload. Input divalidasi sebelum menyentuh `adb`; output `Failed`/`failed to connect`/`error: no such device` tetap dianggap gagal walau exit code 0.
-- **Visibilitas pill**: pill composer hanya tampil bila folder workspace terdeteksi sebagai project aplikasi mobile Android — via plugin Gradle `com.android.application` (atau `android.application`/`applicationId`), `AndroidManifest.xml` dengan `<application>`, Flutter (`pubspec.yaml` + `android/`), React Native/Expo/Capacitor dengan `android/`, atau config Expo managed (`package.json` + `app.json`/`app.config.*`). Deteksi berjalan async dan di-cache per folder (15 detik, dicek ulang saat pill dirender lagi); folder non-mobile menyembunyikan pill tanpa mengganggu panel/command.
+- **Visibilitas pill**: pill composer hanya tampil bila saklar **Composer pill** di halaman Settings plugin aktif dan folder workspace terdeteksi sebagai project aplikasi mobile Android — via plugin Gradle `com.android.application` (atau `android.application`/`applicationId`), `AndroidManifest.xml` dengan `<application>`, Flutter (`pubspec.yaml` + `android/`), React Native/Expo/Capacitor dengan `android/`, atau config Expo managed (`package.json` + `app.json`/`app.config.*`). Deteksi berjalan async dan di-cache per folder (15 detik, dicek ulang saat pill dirender lagi); folder non-mobile menyembunyikan pill tanpa mengganggu panel/command. Titlebar item punya saklar sendiri di halaman yang sama.
 - **Batas waktu**: `adb install` diberi waktu 5 menit (termasuk lewat ADB nirkabel) dan pembukaan aplikasi 30 detik; bila habis, panel menampilkan petunjuk pengecekan koneksi/layar/izin USB.
 - Daftar perangkat di-poll selama panel/popover terlihat (heartbeat 1 detik selama panel di-render; berhenti saat panel tidak terlihat).
 - `capabilities`: `process`, `server-write`.
@@ -119,7 +120,7 @@ src/capture.js         helper capture screenshot PNG + parser PNG
 src/version.js         versi plugin dari __OPENCODE_PLUGIN_VERSION__ (ditampilkan di header panel)
 src/tools.js           resolve tool (adb/emulator/wd/waydroid), perintah aman, deteksi project mobile
 src/state.js           state, polling perangkat, aksi nyalakan/instal, helper capture/input
-src/render.js          UI panel + popover pill
+src/render.js          UI panel + popover pill + halaman Settings
 scripts/build.mjs      bundler CommonJS -> init.js + validasi versi + --check
 scripts/dev-local.mjs  pengatur sumber plugin local/remote di config OpenCode
 icons/                 ikon SVG kustom (device, emulator, waydroid, apk, send, ...)

@@ -1,6 +1,6 @@
 id = "device-installer"
 name = "Device Installer"
-version = "0.1.1"
+version = "0.1.2"
 contract = "1.21"
 entry = "init.js"
 description = "Pick a phone, Waydroid, or Android Emulator, then install and launch an APK directly on the selected device from the composer."
@@ -11,4 +11,8 @@ capabilities = ["process", "server-write"]
 
 [[stores]]
 name = "selection"
+scope = "global"
+
+[[stores]]
+name = "preferences"
 scope = "global"
