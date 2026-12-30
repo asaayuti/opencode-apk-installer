@@ -10,6 +10,7 @@ const {
   normalizePairingCode,
   parseAdbPairResult,
   parseAdbConnectResult,
+  parseAdbDisconnectResult,
 } = require("./devices");
 const { keyCodeFor, planInputText, MAX_INPUT_TEXT_LENGTH } = require("./input");
 
@@ -274,6 +275,30 @@ function createTools(Process) {
       ok: parsed.ok,
       error: parsed.ok ? "" : parsed.message,
       connectMessage: parsed.message,
+    };
+  }
+
+  /**
+   * Disconnects one wireless endpoint, or every wireless device when no
+   * address is given.
+   * @param {unknown} [address]
+   * @returns {Promise<any>}
+   */
+  async function adbDisconnect(address) {
+    const raw = String(address === undefined || address === null ? "" : address).trim();
+    const target = raw ? parseAdbHostPort(raw) : "";
+    if (raw && !target) {
+      return { ok: false, error: "Invalid ADB disconnect address", stdout: "", stderr: "" };
+    }
+    const t = await resolve();
+    const args = target ? ["disconnect", target] : ["disconnect"];
+    const res = await run(t.adb, args, { timeout: 10 });
+    const parsed = parseAdbDisconnectResult(res);
+    return {
+      ...res,
+      ok: parsed.ok,
+      error: parsed.ok ? "" : parsed.message,
+      disconnectMessage: parsed.message,
     };
   }
 
@@ -742,6 +767,7 @@ function createTools(Process) {
     adbMdnsServices,
     adbPair,
     adbConnect,
+    adbDisconnect,
     listAvds,
     emuAvdName,
     waydroidStatus,

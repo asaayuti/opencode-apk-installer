@@ -20,7 +20,7 @@
       const { PLUGIN_VERSION } = __require("src/version.js");
 
       // Bumped when the rendered layout changes so Desktop invalidates memoized panel trees.
-      const RENDER_REVISION = 10;
+      const RENDER_REVISION = 12;
 
       /**
        * @param {any} I18n
@@ -243,7 +243,7 @@
               variant: "primary",
               size: "normal",
               loading: connectBusy,
-              disabled: connectBusy,
+              disabled: connectBusy || !!w.disconnecting,
               onPress: view.Handler(() => {
                 return env.state.connectWireless();
               }),
@@ -327,46 +327,84 @@
        */
       function deviceRow(env, view, dev, compact) {
         const t = translator(env);
+        const s = env.state.state;
         const current = env.state.selectedDevice();
         const selected = !!(current && current.id === dev.id);
         const stateLabel = deviceStateLabel(env, dev);
+        const canDisconnect =
+          dev.kind === "phone" && dev.transport === "wifi" && typeof dev.serial === "string" && dev.serial.length > 0;
+        const wifi = s.wifi || {};
+        const disconnectBusy = !!(wifi.disconnecting && wifi.disconnectId === dev.id);
+        const actionsBusy = !!(wifi.connecting || wifi.disconnecting);
+        const rowChildren = [
+          ui.row(
+            {
+              key: "device-" + (compact ? "c-" : "") + dev.id,
+              grow: 1,
+              minW: 0,
+              align: "center",
+              gap: 8,
+              pad: 1,
+              radius: 5,
+              hover: "surface-hover",
+              press: "surface-press",
+              role: "button",
+              label: dev.name + " — " + t("panel.kind." + dev.kind) + ", " + stateLabel.label,
+              onPress: view.Handler(() => {
+                env.state.selectDevice(dev.id);
+              }),
+            },
+            [
+              ui.icon(iconForKind(dev.kind), { size: 16, color: selected ? "icon-base" : "icon-weak" }),
+              ui.col({ grow: 1, shrink: true, minW: 0, gap: 1 }, [
+                ui.row({ w: "full", align: "center", gap: 6 }, [
+                  ui.text(dev.name, {
+                    size: compact ? 12 : 13,
+                    weight: "semibold",
+                    color: "text-strong",
+                    grow: 1,
+                    truncate: true,
+                    noWrap: true,
+                  }),
+                  ui.text(stateLabel.label, { size: 10.5, color: stateLabel.color, noWrap: true }),
+                ]),
+                ui.text(deviceDetail(env, dev), { size: 10.5, color: "text-weak", truncate: true, noWrap: true }),
+              ]),
+            ]
+          ),
+        ];
+        if (canDisconnect) {
+          rowChildren.push(
+            ui.button({
+              key: "disconnect-" + dev.id,
+              text: disconnectBusy ? t("panel.device.disconnecting") : t("panel.device.disconnect"),
+              icon: "stop",
+              variant: "ghost",
+              size: "small",
+              loading: disconnectBusy,
+              disabled: actionsBusy,
+              help: t("panel.device.disconnectHelp", { name: dev.name }),
+              onPress: view.Handler(() => {
+                return env.state.disconnectDevice(dev.id);
+              }),
+            })
+          );
+        }
         return ui.row(
           {
-            key: "device-" + (compact ? "c-" : "") + dev.id,
+            key: "device-row-" + (compact ? "c-" : "") + dev.id,
             w: "full",
             align: "center",
-            gap: 8,
-            pad: compact ? 6 : 8,
+            gap: 4,
+            pad: compact ? 5 : 6,
             radius: 7,
             fill: selected ? "surface-selected" : "surface-1",
             border: selected ? "border-base" : "border-weak",
             borderWidth: 1,
             hover: "surface-hover",
-            press: "surface-press",
             selected,
-            role: "button",
-            label: dev.name + " — " + t("panel.kind." + dev.kind) + ", " + stateLabel.label,
-            onPress: view.Handler(() => {
-              env.state.selectDevice(dev.id);
-            }),
           },
-          [
-            ui.icon(iconForKind(dev.kind), { size: 16, color: selected ? "icon-base" : "icon-weak" }),
-            ui.col({ grow: 1, shrink: true, minW: 0, gap: 1 }, [
-              ui.row({ w: "full", align: "center", gap: 6 }, [
-                ui.text(dev.name, {
-                  size: compact ? 12 : 13,
-                  weight: "semibold",
-                  color: "text-strong",
-                  grow: 1,
-                  truncate: true,
-                  noWrap: true,
-                }),
-                ui.text(stateLabel.label, { size: 10.5, color: stateLabel.color, noWrap: true }),
-              ]),
-              ui.text(deviceDetail(env, dev), { size: 10.5, color: "text-weak", truncate: true, noWrap: true }),
-            ]),
-          ]
+          rowChildren
         );
       }
 
@@ -1163,6 +1201,25 @@
       }
 
       /**
+       * Parses `adb disconnect` output. ADB can exit 0 even when nothing matched.
+       * @param {any} res
+       * @returns {{ok: boolean, message: string}}
+       */
+      function parseAdbDisconnectResult(res) {
+        const text = adbResultText(res);
+        const failure = firstMatchingLine(text, /error:|no such device|failed|cannot|unable|timed out/i);
+        const success = firstMatchingLine(text, /^disconnected\b/i);
+        if (res && res.ok === true && res.timedOut !== true && success && !failure) {
+          return { ok: true, message: success };
+        }
+        const detail =
+          failure ||
+          firstMatchingLine(text, /./) ||
+          (res && res.timedOut ? "Command timed out" : "Disconnect failed");
+        return { ok: false, message: detail };
+      }
+
+      /**
        * Finds the TLS connect endpoint advertised for a just-paired device.
        * @param {string} text
        * @param {string} guid
@@ -1580,6 +1637,7 @@
         normalizePairingCode,
         parseAdbPairResult,
         parseAdbConnectResult,
+        parseAdbDisconnectResult,
         parseAdbMdnsConnect,
         cleanModel,
         parseAdbDevices,
@@ -1810,6 +1868,7 @@
         normalizePairingCode,
         parseAdbPairResult,
         parseAdbConnectResult,
+        parseAdbDisconnectResult,
       } = __require("src/devices.js");
       const { keyCodeFor, planInputText, MAX_INPUT_TEXT_LENGTH } = __require("src/input.js");
 
@@ -2074,6 +2133,30 @@
             ok: parsed.ok,
             error: parsed.ok ? "" : parsed.message,
             connectMessage: parsed.message,
+          };
+        }
+
+        /**
+         * Disconnects one wireless endpoint, or every wireless device when no
+         * address is given.
+         * @param {unknown} [address]
+         * @returns {Promise<any>}
+         */
+        async function adbDisconnect(address) {
+          const raw = String(address === undefined || address === null ? "" : address).trim();
+          const target = raw ? parseAdbHostPort(raw) : "";
+          if (raw && !target) {
+            return { ok: false, error: "Invalid ADB disconnect address", stdout: "", stderr: "" };
+          }
+          const t = await resolve();
+          const args = target ? ["disconnect", target] : ["disconnect"];
+          const res = await run(t.adb, args, { timeout: 10 });
+          const parsed = parseAdbDisconnectResult(res);
+          return {
+            ...res,
+            ok: parsed.ok,
+            error: parsed.ok ? "" : parsed.message,
+            disconnectMessage: parsed.message,
           };
         }
 
@@ -2542,6 +2625,7 @@
           adbMdnsServices,
           adbPair,
           adbConnect,
+          adbDisconnect,
           listAvds,
           emuAvdName,
           waydroidStatus,
@@ -3072,6 +3156,8 @@
           wifi: {
             pairing: false,
             connecting: false,
+            disconnecting: false,
+            disconnectId: "",
             pairMessage: "",
             pairError: "",
             connectMessage: "",
@@ -4060,7 +4146,7 @@
 
         /** Connects to a phone's wireless debugging endpoint and selects it when ready. */
         async function connectWireless() {
-          if (state.wifi.connecting) return;
+          if (state.wifi.connecting || state.wifi.disconnecting) return;
           const address = parseAdbHostPort(wirelessEditors.connectAddress.Text());
           state.wifi.connectMessage = "";
           state.wifi.connectError = "";
@@ -4106,6 +4192,51 @@
             Toast.Error(t("toast.adbConnectFailed.title"), detail);
           } finally {
             state.wifi.connecting = false;
+            redraw();
+          }
+        }
+
+        /**
+         * Disconnects a wireless phone row. Host:port serials use a targeted
+         * `adb disconnect`; mDNS serials fall back to `adb disconnect` (all).
+         * @param {string} id
+         */
+        async function disconnectDevice(id) {
+          if (state.wifi.disconnecting || state.wifi.connecting) return;
+          const snap = state.snapshot;
+          const all = snap && Array.isArray(snap.all) ? snap.all : [];
+          const dev = all.find((d) => d && d.id === id);
+          if (!dev || dev.kind !== "phone" || dev.transport !== "wifi" || !isValidSerial(dev.serial)) {
+            Toast.Error(t("toast.adbDisconnectFailed.title"), t("panel.device.disconnectUnavailable"));
+            return;
+          }
+          const endpoint = parseAdbHostPort(dev.serial);
+          state.wifi.connectMessage = "";
+          state.wifi.connectError = "";
+          state.wifi.disconnecting = true;
+          state.wifi.disconnectId = dev.id;
+          redraw();
+          try {
+            const res = await tools.adbDisconnect(endpoint || "");
+            if (state.disposed) return;
+            if (!res || !res.ok) {
+              const detail = resultError(res || { ok: false, error: t("toast.adbDisconnectFailed.title") });
+              Toast.Error(t("toast.adbDisconnectFailed.title"), detail);
+              return;
+            }
+            Toast.Success(
+              t("toast.adbDisconnected.title"),
+              endpoint ? dev.serial : t("toast.adbDisconnectedAll.desc")
+            );
+            await sleep(0.5);
+            if (state.disposed) return;
+            await refreshDevices({ quiet: true });
+          } catch (err) {
+            if (state.disposed) return;
+            Toast.Error(t("toast.adbDisconnectFailed.title"), String(err && err.message ? err.message : err));
+          } finally {
+            state.wifi.disconnecting = false;
+            state.wifi.disconnectId = "";
             redraw();
           }
         }
@@ -4447,6 +4578,7 @@
           toggleWireless,
           pairWireless,
           connectWireless,
+          disconnectDevice,
           screenPointerDown,
           screenPointerMove,
           screenPointerUp,

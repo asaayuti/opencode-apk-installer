@@ -191,6 +191,7 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
     "List of devices attached",
     "192.168.240.112:5555   device product:lineage_waydroid_x86_64 model:WayDroid_x86_64_Device device:waydroid_x86_64 transport_id:4",
     "adb-ABC123-XYZ._adb-tls-connect._tcp device product:serenity_p_id model:25028PC03G device:serenity transport_id:1",
+    "192.168.1.8:40001    device product:shiba model:Pixel_8 device:shiba transport_id:5",
     "emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:2",
   ].join("\n");
 
@@ -241,6 +242,15 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
           stdout:
             "List of discovered mdns services\n" +
             "adb-ABC-123._adb-tls-connect._tcp.\tadb-ABC-123._adb-tls-connect._tcp.\t192.168.1.8:40001",
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (spec.program === "/usr/bin/adb" && spec.args[0] === "disconnect") {
+        return {
+          ok: true,
+          code: 0,
+          stdout: spec.args[1] ? "disconnected " + spec.args[1] : "disconnected everything",
           stderr: "",
           timedOut: false,
         };
@@ -611,6 +621,33 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
   assert.deepEqual(connectCall.args, ["connect", "192.168.1.8:40001"]);
   const afterConnect = registered.panels[0].render(view, props);
   assert.ok(collectTexts(afterConnect, []).some((text) => text.includes("Connected to 192.168.1.8:40001")));
+
+  // Disconnect lives on each wireless phone row, not in the Wireless ADB form.
+  assert.equal(
+    findNodes(afterConnect, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "wifi-disconnect-panel", []).length,
+    0
+  );
+  const disconnectIp = findNodes(
+    afterConnect,
+    (n) => n.kind === "button" && n.args[0] && n.args[0].key === "disconnect-serial:192.168.1.8:40001",
+    []
+  );
+  assert.equal(disconnectIp.length, 1);
+  await disconnectIp[0].args[0].onPress({});
+  const disconnectCall = fakeProcess.calls.find((c) => c.program === "/usr/bin/adb" && c.args[0] === "disconnect");
+  assert.ok(disconnectCall, "adb disconnect was not invoked");
+  assert.deepEqual(disconnectCall.args, ["disconnect", "192.168.1.8:40001"]);
+  assert.ok(toasts.some((item) => item.kind === "success" && item.title === "ADB disconnected"));
+
+  const disconnectMdns = findNodes(
+    afterConnect,
+    (n) => n.kind === "button" && n.args[0] && n.args[0].key === "disconnect-serial:adb-ABC123-XYZ._adb-tls-connect._tcp",
+    []
+  );
+  assert.equal(disconnectMdns.length, 1);
+  await disconnectMdns[0].args[0].onPress({});
+  const disconnectAll = fakeProcess.calls.filter((c) => c.program === "/usr/bin/adb" && c.args[0] === "disconnect").at(-1);
+  assert.deepEqual(disconnectAll.args, ["disconnect"]);
 
   // Dispose cleanly so the background polling loop stops.
   disposing.Fire();

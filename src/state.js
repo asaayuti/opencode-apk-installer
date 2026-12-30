@@ -102,6 +102,8 @@ function createState(env) {
     wifi: {
       pairing: false,
       connecting: false,
+      disconnecting: false,
+      disconnectId: "",
       pairMessage: "",
       pairError: "",
       connectMessage: "",
@@ -1090,7 +1092,7 @@ function createState(env) {
 
   /** Connects to a phone's wireless debugging endpoint and selects it when ready. */
   async function connectWireless() {
-    if (state.wifi.connecting) return;
+    if (state.wifi.connecting || state.wifi.disconnecting) return;
     const address = parseAdbHostPort(wirelessEditors.connectAddress.Text());
     state.wifi.connectMessage = "";
     state.wifi.connectError = "";
@@ -1136,6 +1138,51 @@ function createState(env) {
       Toast.Error(t("toast.adbConnectFailed.title"), detail);
     } finally {
       state.wifi.connecting = false;
+      redraw();
+    }
+  }
+
+  /**
+   * Disconnects a wireless phone row. Host:port serials use a targeted
+   * `adb disconnect`; mDNS serials fall back to `adb disconnect` (all).
+   * @param {string} id
+   */
+  async function disconnectDevice(id) {
+    if (state.wifi.disconnecting || state.wifi.connecting) return;
+    const snap = state.snapshot;
+    const all = snap && Array.isArray(snap.all) ? snap.all : [];
+    const dev = all.find((d) => d && d.id === id);
+    if (!dev || dev.kind !== "phone" || dev.transport !== "wifi" || !isValidSerial(dev.serial)) {
+      Toast.Error(t("toast.adbDisconnectFailed.title"), t("panel.device.disconnectUnavailable"));
+      return;
+    }
+    const endpoint = parseAdbHostPort(dev.serial);
+    state.wifi.connectMessage = "";
+    state.wifi.connectError = "";
+    state.wifi.disconnecting = true;
+    state.wifi.disconnectId = dev.id;
+    redraw();
+    try {
+      const res = await tools.adbDisconnect(endpoint || "");
+      if (state.disposed) return;
+      if (!res || !res.ok) {
+        const detail = resultError(res || { ok: false, error: t("toast.adbDisconnectFailed.title") });
+        Toast.Error(t("toast.adbDisconnectFailed.title"), detail);
+        return;
+      }
+      Toast.Success(
+        t("toast.adbDisconnected.title"),
+        endpoint ? dev.serial : t("toast.adbDisconnectedAll.desc")
+      );
+      await sleep(0.5);
+      if (state.disposed) return;
+      await refreshDevices({ quiet: true });
+    } catch (err) {
+      if (state.disposed) return;
+      Toast.Error(t("toast.adbDisconnectFailed.title"), String(err && err.message ? err.message : err));
+    } finally {
+      state.wifi.disconnecting = false;
+      state.wifi.disconnectId = "";
       redraw();
     }
   }
@@ -1477,6 +1524,7 @@ function createState(env) {
     toggleWireless,
     pairWireless,
     connectWireless,
+    disconnectDevice,
     screenPointerDown,
     screenPointerMove,
     screenPointerUp,

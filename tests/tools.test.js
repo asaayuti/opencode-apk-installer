@@ -177,6 +177,44 @@ test("adbPair and adbConnect validate input, run adb directly and detect text fa
   assert.match(badConnect.error, /address/i);
 });
 
+test("adbDisconnect targets one address, disconnects all when empty, and rejects bad input", async () => {
+  const fake = createFakeProcess([
+    (spec) => (spec.program === "/bin/sh" ? PROBE : null),
+    (spec) =>
+      spec.program === "/usr/bin/adb" && spec.args[0] === "disconnect" && spec.args.length === 1
+        ? { ok: true, code: 0, stdout: "disconnected everything", stderr: "" }
+        : null,
+    (spec) =>
+      spec.program === "/usr/bin/adb" && spec.args[0] === "disconnect" && spec.args[1] === "192.168.1.8:40001"
+        ? { ok: true, code: 0, stdout: "disconnected 192.168.1.8:40001", stderr: "" }
+        : null,
+    (spec) =>
+      spec.program === "/usr/bin/adb" && spec.args[0] === "disconnect"
+        ? { ok: true, code: 0, stdout: "error: no such device '192.168.1.8:5555'", stderr: "" }
+        : null,
+  ]);
+  const tools = createTools(fake);
+
+  const bad = await tools.adbDisconnect("192.168.1.8; reboot");
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /address/i);
+  assert.equal(fake.calls.some((c) => c.program === "/usr/bin/adb"), false);
+
+  const specific = await tools.adbDisconnect("192.168.1.8:40001");
+  assert.equal(specific.ok, true);
+  const specificCall = fake.calls.filter((c) => c.program === "/usr/bin/adb" && c.args[0] === "disconnect")[0];
+  assert.deepEqual(specificCall.args, ["disconnect", "192.168.1.8:40001"]);
+
+  const missing = await tools.adbDisconnect("192.168.1.8:5555");
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /no such device/);
+
+  const all = await tools.adbDisconnect("");
+  assert.equal(all.ok, true);
+  const allCall = fake.calls.filter((c) => c.program === "/usr/bin/adb" && c.args[0] === "disconnect").at(-1);
+  assert.deepEqual(allCall.args, ["disconnect"]);
+});
+
 test("detectMobileProject recognizes Android and cross-platform mobile projects", async (t) => {
   const findBin = ["/usr/bin/find", "/bin/find"].find((candidate) => fs.existsSync(candidate)) || "find";
   const probe = {

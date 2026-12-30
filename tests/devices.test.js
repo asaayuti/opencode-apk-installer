@@ -14,6 +14,7 @@ const {
   normalizePairingCode,
   parseAdbPairResult,
   parseAdbConnectResult,
+  parseAdbDisconnectResult,
   parseAdbMdnsConnect,
   cleanModel,
 } = require("../src/devices");
@@ -80,6 +81,29 @@ test("ADB pair/connect result parsers trust output text over exit code", () => {
   });
   assert.equal(failedConnect.ok, false);
   assert.match(failedConnect.message, /failed to connect/);
+});
+
+test("ADB disconnect parser accepts specific/all success and rejects text errors", () => {
+  const specific = parseAdbDisconnectResult({
+    ok: true,
+    code: 0,
+    stdout: "disconnected 192.168.1.8:40001",
+    stderr: "",
+  });
+  assert.equal(specific.ok, true);
+  assert.match(specific.message, /192\.168\.1\.8:40001/);
+
+  const all = parseAdbDisconnectResult({ ok: true, code: 0, stdout: "disconnected everything", stderr: "" });
+  assert.equal(all.ok, true);
+
+  const missing = parseAdbDisconnectResult({
+    ok: true,
+    code: 0,
+    stdout: "error: no such device '192.168.1.8:5555'",
+    stderr: "",
+  });
+  assert.equal(missing.ok, false);
+  assert.match(missing.message, /no such device/);
 });
 
 test("ADB mDNS parser finds the TLS connect endpoint for a paired guid", () => {

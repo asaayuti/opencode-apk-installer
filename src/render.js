@@ -6,7 +6,7 @@ const ui = require("@opencode/ui");
 const { PLUGIN_VERSION } = require("./version");
 
 // Bumped when the rendered layout changes so Desktop invalidates memoized panel trees.
-const RENDER_REVISION = 10;
+const RENDER_REVISION = 12;
 
 /**
  * @param {any} I18n
@@ -229,7 +229,7 @@ function wirelessCard(env, view, surface) {
         variant: "primary",
         size: "normal",
         loading: connectBusy,
-        disabled: connectBusy,
+        disabled: connectBusy || !!w.disconnecting,
         onPress: view.Handler(() => {
           return env.state.connectWireless();
         }),
@@ -313,46 +313,84 @@ function deviceDetail(env, dev) {
  */
 function deviceRow(env, view, dev, compact) {
   const t = translator(env);
+  const s = env.state.state;
   const current = env.state.selectedDevice();
   const selected = !!(current && current.id === dev.id);
   const stateLabel = deviceStateLabel(env, dev);
+  const canDisconnect =
+    dev.kind === "phone" && dev.transport === "wifi" && typeof dev.serial === "string" && dev.serial.length > 0;
+  const wifi = s.wifi || {};
+  const disconnectBusy = !!(wifi.disconnecting && wifi.disconnectId === dev.id);
+  const actionsBusy = !!(wifi.connecting || wifi.disconnecting);
+  const rowChildren = [
+    ui.row(
+      {
+        key: "device-" + (compact ? "c-" : "") + dev.id,
+        grow: 1,
+        minW: 0,
+        align: "center",
+        gap: 8,
+        pad: 1,
+        radius: 5,
+        hover: "surface-hover",
+        press: "surface-press",
+        role: "button",
+        label: dev.name + " — " + t("panel.kind." + dev.kind) + ", " + stateLabel.label,
+        onPress: view.Handler(() => {
+          env.state.selectDevice(dev.id);
+        }),
+      },
+      [
+        ui.icon(iconForKind(dev.kind), { size: 16, color: selected ? "icon-base" : "icon-weak" }),
+        ui.col({ grow: 1, shrink: true, minW: 0, gap: 1 }, [
+          ui.row({ w: "full", align: "center", gap: 6 }, [
+            ui.text(dev.name, {
+              size: compact ? 12 : 13,
+              weight: "semibold",
+              color: "text-strong",
+              grow: 1,
+              truncate: true,
+              noWrap: true,
+            }),
+            ui.text(stateLabel.label, { size: 10.5, color: stateLabel.color, noWrap: true }),
+          ]),
+          ui.text(deviceDetail(env, dev), { size: 10.5, color: "text-weak", truncate: true, noWrap: true }),
+        ]),
+      ]
+    ),
+  ];
+  if (canDisconnect) {
+    rowChildren.push(
+      ui.button({
+        key: "disconnect-" + dev.id,
+        text: disconnectBusy ? t("panel.device.disconnecting") : t("panel.device.disconnect"),
+        icon: "stop",
+        variant: "ghost",
+        size: "small",
+        loading: disconnectBusy,
+        disabled: actionsBusy,
+        help: t("panel.device.disconnectHelp", { name: dev.name }),
+        onPress: view.Handler(() => {
+          return env.state.disconnectDevice(dev.id);
+        }),
+      })
+    );
+  }
   return ui.row(
     {
-      key: "device-" + (compact ? "c-" : "") + dev.id,
+      key: "device-row-" + (compact ? "c-" : "") + dev.id,
       w: "full",
       align: "center",
-      gap: 8,
-      pad: compact ? 6 : 8,
+      gap: 4,
+      pad: compact ? 5 : 6,
       radius: 7,
       fill: selected ? "surface-selected" : "surface-1",
       border: selected ? "border-base" : "border-weak",
       borderWidth: 1,
       hover: "surface-hover",
-      press: "surface-press",
       selected,
-      role: "button",
-      label: dev.name + " — " + t("panel.kind." + dev.kind) + ", " + stateLabel.label,
-      onPress: view.Handler(() => {
-        env.state.selectDevice(dev.id);
-      }),
     },
-    [
-      ui.icon(iconForKind(dev.kind), { size: 16, color: selected ? "icon-base" : "icon-weak" }),
-      ui.col({ grow: 1, shrink: true, minW: 0, gap: 1 }, [
-        ui.row({ w: "full", align: "center", gap: 6 }, [
-          ui.text(dev.name, {
-            size: compact ? 12 : 13,
-            weight: "semibold",
-            color: "text-strong",
-            grow: 1,
-            truncate: true,
-            noWrap: true,
-          }),
-          ui.text(stateLabel.label, { size: 10.5, color: stateLabel.color, noWrap: true }),
-        ]),
-        ui.text(deviceDetail(env, dev), { size: 10.5, color: "text-weak", truncate: true, noWrap: true }),
-      ]),
-    ]
+    rowChildren
   );
 }
 

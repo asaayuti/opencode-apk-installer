@@ -161,6 +161,25 @@ function parseAdbConnectResult(res) {
 }
 
 /**
+ * Parses `adb disconnect` output. ADB can exit 0 even when nothing matched.
+ * @param {any} res
+ * @returns {{ok: boolean, message: string}}
+ */
+function parseAdbDisconnectResult(res) {
+  const text = adbResultText(res);
+  const failure = firstMatchingLine(text, /error:|no such device|failed|cannot|unable|timed out/i);
+  const success = firstMatchingLine(text, /^disconnected\b/i);
+  if (res && res.ok === true && res.timedOut !== true && success && !failure) {
+    return { ok: true, message: success };
+  }
+  const detail =
+    failure ||
+    firstMatchingLine(text, /./) ||
+    (res && res.timedOut ? "Command timed out" : "Disconnect failed");
+  return { ok: false, message: detail };
+}
+
+/**
  * Finds the TLS connect endpoint advertised for a just-paired device.
  * @param {string} text
  * @param {string} guid
@@ -578,6 +597,7 @@ module.exports = {
   normalizePairingCode,
   parseAdbPairResult,
   parseAdbConnectResult,
+  parseAdbDisconnectResult,
   parseAdbMdnsConnect,
   cleanModel,
   parseAdbDevices,
