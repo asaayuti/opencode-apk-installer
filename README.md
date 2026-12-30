@@ -45,7 +45,7 @@ opencode plugin update github:asaayuti/opencode-apk-installer
 opencode plugin remove github:asaayuti/opencode-apk-installer
 ```
 
-Catatan: checkout lokal ini belum punya remote GitHub; cara 1 baru bekerja setelah repo `asaayuti/opencode-apk-installer` tersedia dan perubahan di-push.
+Catatan: cara 1 memakai repo publik `asaayuti/opencode-apk-installer` di branch `master`.
 
 ### 2. Dari checkout lokal (khusus development)
 
