@@ -207,6 +207,8 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
   ].join("\n");
 
   const PNG_BYTES = makePng(1080, 2400);
+  const disconnectedSerials = new Set();
+  const wirelessSerials = ["adb-ABC123-XYZ._adb-tls-connect._tcp", "192.168.1.8:40001"];
   const fakeProcess = {
     calls: [],
     async RunAsync(spec) {
@@ -224,7 +226,10 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
         return { ok: true, code: 0, stdout: PROBE_STDOUT, stderr: "", timedOut: false };
       }
       if (spec.program === "/usr/bin/adb" && spec.args[0] === "devices") {
-        return { ok: true, code: 0, stdout: ADB_TEXT, stderr: "", timedOut: false };
+        const stdout = ADB_TEXT.split("\n")
+          .filter((line) => !disconnectedSerials.has(line.trim().split(/\s+/)[0]))
+          .join("\n");
+        return { ok: true, code: 0, stdout, stderr: "", timedOut: false };
       }
       if (spec.program === "/usr/bin/adb" && spec.args[0] === "pair") {
         return {
@@ -247,6 +252,8 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
         };
       }
       if (spec.program === "/usr/bin/adb" && spec.args[0] === "disconnect") {
+        if (spec.args[1]) disconnectedSerials.add(spec.args[1]);
+        else for (const serial of wirelessSerials) disconnectedSerials.add(serial);
         return {
           ok: true,
           code: 0,
@@ -256,6 +263,7 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
         };
       }
       if (spec.program === "/usr/bin/adb" && spec.args[0] === "connect") {
+        disconnectedSerials.delete(spec.args[1]);
         return { ok: true, code: 0, stdout: "connected to " + spec.args[1], stderr: "", timedOut: false };
       }
       if (spec.program.endsWith("/emulator/emulator") && spec.args[0] === "-list-avds") {
@@ -639,8 +647,33 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
   assert.deepEqual(disconnectCall.args, ["disconnect", "192.168.1.8:40001"]);
   assert.ok(toasts.some((item) => item.kind === "success" && item.title === "ADB disconnected"));
 
+  // The disconnected phone stays visible as Disconnected with a Connect button.
+  let afterDisconnect = registered.panels[0].render(view, props);
+  let afterDisconnectTexts = collectTexts(afterDisconnect, []);
+  assert.ok(afterDisconnectTexts.includes("Disconnected"));
+  assert.ok(collectTexts(afterConnect, []).includes("Ready"));
+  const reconnectButtons = findNodes(
+    afterDisconnect,
+    (n) => n.kind === "button" && n.args[0] && n.args[0].key === "connect-serial:192.168.1.8:40001",
+    []
+  );
+  assert.equal(reconnectButtons.length, 1);
+  assert.equal(
+    findNodes(afterDisconnect, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "disconnect-serial:192.168.1.8:40001", []).length,
+    0
+  );
+  await reconnectButtons[0].args[0].onPress({});
+  const reconnectCall = fakeProcess.calls.filter((c) => c.program === "/usr/bin/adb" && c.args[0] === "connect").at(-1);
+  assert.deepEqual(reconnectCall.args, ["connect", "192.168.1.8:40001"]);
+  const afterReconnect = registered.panels[0].render(view, props);
+  assert.equal(
+    findNodes(afterReconnect, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "connect-serial:192.168.1.8:40001", []).length,
+    0
+  );
+  assert.ok(collectTexts(afterReconnect, []).includes("Ready"));
+
   const disconnectMdns = findNodes(
-    afterConnect,
+    afterReconnect,
     (n) => n.kind === "button" && n.args[0] && n.args[0].key === "disconnect-serial:adb-ABC123-XYZ._adb-tls-connect._tcp",
     []
   );
@@ -648,6 +681,13 @@ test("plugin registers panel, composer pill, titlebar, commands and installs the
   await disconnectMdns[0].args[0].onPress({});
   const disconnectAll = fakeProcess.calls.filter((c) => c.program === "/usr/bin/adb" && c.args[0] === "disconnect").at(-1);
   assert.deepEqual(disconnectAll.args, ["disconnect"]);
+  afterDisconnect = registered.panels[0].render(view, props);
+  afterDisconnectTexts = collectTexts(afterDisconnect, []);
+  assert.ok(afterDisconnectTexts.includes("Disconnected"));
+  assert.equal(
+    findNodes(afterDisconnect, (n) => n.kind === "button" && n.args[0] && n.args[0].key === "connect-serial:adb-ABC123-XYZ._adb-tls-connect._tcp", []).length,
+    1
+  );
 
   // Dispose cleanly so the background polling loop stops.
   disposing.Fire();

@@ -102,12 +102,14 @@ function createState(env) {
     wifi: {
       pairing: false,
       connecting: false,
+      connectId: "",
       disconnecting: false,
       disconnectId: "",
       pairMessage: "",
       pairError: "",
       connectMessage: "",
       connectError: "",
+      remembered: [],
       panelOpen: true,
       pillOpen: false,
     },
@@ -541,16 +543,18 @@ function createState(env) {
         }
         if (state.disposed) return;
 
-        const snapshot = buildSnapshot({
-          now: Date.now(),
-          adbDevices: adbDevs,
-          adbError,
-          avdNames,
-          avdError,
-          avdBySerial,
-          waydroid: waydroidInfo,
-          waydroidError,
-        });
+        const snapshot = mergeRememberedDevices(
+          buildSnapshot({
+            now: Date.now(),
+            adbDevices: adbDevs,
+            adbError,
+            avdNames,
+            avdError,
+            avdBySerial,
+            waydroid: waydroidInfo,
+            waydroidError,
+          })
+        );
         const signature = signatureOf(snapshot);
         const changedSnapshot = signature !== state.snapshotSig;
         state.snapshot = snapshot;
@@ -1090,10 +1094,118 @@ function createState(env) {
     }
   }
 
-  /** Connects to a phone's wireless debugging endpoint and selects it when ready. */
-  async function connectWireless() {
+  /** @returns {any[]} */
+  function rememberedList() {
+    if (!Array.isArray(state.wifi.remembered)) state.wifi.remembered = [];
+    return state.wifi.remembered;
+  }
+
+  /**
+   * @param {unknown} value
+   * @returns {string}
+   */
+  function endpointHost(value) {
+    const endpoint = parseAdbHostPort(value);
+    if (!endpoint) return "";
+    const colon = endpoint.lastIndexOf(":");
+    return colon > 0 ? endpoint.slice(0, colon) : "";
+  }
+
+  /** @param {(entry: any) => boolean} predicate */
+  function forgetRemembered(predicate) {
+    const list = rememberedList();
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (predicate(list[i])) list.splice(i, 1);
+    }
+  }
+
+  /**
+   * Keeps disconnected wireless phones visible for this plugin session and
+   * drops them again as soon as ADB reports the phone back.
+   * @param {any} snapshot
+   * @returns {any}
+   */
+  function mergeRememberedDevices(snapshot) {
+    if (!snapshot) return snapshot;
+    const remembered = rememberedList();
+    if (remembered.length === 0) return snapshot;
+    const actual = Array.isArray(snapshot.all) ? snapshot.all : [];
+    const actualIds = new Set(actual.map((d) => d && d.id).filter(Boolean));
+    const actualSerials = new Set(actual.map((d) => d && d.serial).filter(Boolean));
+    const actualHosts = new Set(actual.map((d) => d && endpointHost(d.serial)).filter(Boolean));
+    for (let i = remembered.length - 1; i >= 0; i -= 1) {
+      const entry = remembered[i];
+      if (
+        !entry ||
+        !entry.id ||
+        !entry.serial ||
+        actualIds.has(entry.id) ||
+        actualSerials.has(entry.serial) ||
+        (entry.endpoint && actualHosts.has(endpointHost(entry.endpoint)))
+      ) {
+        remembered.splice(i, 1);
+      }
+    }
+    if (remembered.length === 0) return snapshot;
+    if (!snapshot.groups) snapshot.groups = { phones: [], emulators: [], waydroid: [] };
+    if (!Array.isArray(snapshot.groups.phones)) snapshot.groups.phones = [];
+    if (!Array.isArray(snapshot.all)) snapshot.all = [];
+    for (const entry of remembered) {
+      const dev = {
+        ...entry,
+        kind: "phone",
+        state: "disconnected",
+        running: false,
+        transport: "wifi",
+        remembered: true,
+        avd: "",
+        ip: "",
+      };
+      snapshot.groups.phones.push(dev);
+      snapshot.all.push(dev);
+    }
+    if (!snapshot.defaultId) snapshot.defaultId = remembered[0].id;
+    return snapshot;
+  }
+
+  /**
+   * @param {any} dev
+   * @param {string} endpoint
+   */
+  function rememberWirelessDevice(dev, endpoint) {
+    const list = rememberedList();
+    const entry = {
+      id: dev.id,
+      kind: "phone",
+      name: dev.name || dev.serial,
+      serial: dev.serial,
+      avd: "",
+      state: "disconnected",
+      running: false,
+      model: dev.model || "",
+      product: dev.product || "",
+      transport: "wifi",
+      ip: "",
+      endpoint: endpoint || dev.endpoint || "",
+      remembered: true,
+    };
+    const index = list.findIndex((item) => item.id === entry.id || item.serial === entry.serial);
+    if (index >= 0) list[index] = entry;
+    else list.push(entry);
+  }
+
+  /**
+   * Connects to a phone's wireless debugging endpoint and selects it when ready.
+   * @param {string} [addressOverride]
+   * @param {string} [deviceId]
+   */
+  async function connectWireless(addressOverride, deviceId) {
     if (state.wifi.connecting || state.wifi.disconnecting) return;
-    const address = parseAdbHostPort(wirelessEditors.connectAddress.Text());
+    const raw =
+      addressOverride !== undefined && addressOverride !== null
+        ? addressOverride
+        : wirelessEditors.connectAddress.Text();
+    const address = parseAdbHostPort(raw);
     state.wifi.connectMessage = "";
     state.wifi.connectError = "";
     if (!address) {
@@ -1103,6 +1215,7 @@ function createState(env) {
       return;
     }
     state.wifi.connecting = true;
+    state.wifi.connectId = typeof deviceId === "string" ? deviceId : "";
     redraw();
     try {
       const res = await tools.adbConnect(address);
@@ -1114,6 +1227,15 @@ function createState(env) {
         return;
       }
       wirelessEditors.connectAddress.SetText(address);
+      const host = endpointHost(address);
+      forgetRemembered(
+        (entry) =>
+          entry.serial === address ||
+          parseAdbHostPort(entry.serial) === address ||
+          entry.endpoint === address ||
+          (host && endpointHost(entry.endpoint) === host) ||
+          (host && endpointHost(entry.serial) === host)
+      );
       state.wifi.connectMessage = t("panel.wifi.connectSuccess", { address });
       state.wifi.connectError = "";
       Toast.Success(t("toast.adbConnected.title"), address);
@@ -1138,13 +1260,29 @@ function createState(env) {
       Toast.Error(t("toast.adbConnectFailed.title"), detail);
     } finally {
       state.wifi.connecting = false;
+      state.wifi.connectId = "";
       redraw();
     }
   }
 
   /**
+   * Reconnects a remembered wireless phone, falling back to the Connect field
+   * when the entry has no saved endpoint (for example an mDNS serial).
+   * @param {string} id
+   */
+  async function connectDevice(id) {
+    const snap = state.snapshot;
+    const all = snap && Array.isArray(snap.all) ? snap.all : [];
+    const dev = all.find((d) => d && d.id === id);
+    if (!dev || dev.kind !== "phone" || dev.transport !== "wifi") return;
+    const endpoint = dev.endpoint || parseAdbHostPort(dev.serial) || "";
+    return connectWireless(endpoint || undefined, id);
+  }
+
+  /**
    * Disconnects a wireless phone row. Host:port serials use a targeted
    * `adb disconnect`; mDNS serials fall back to `adb disconnect` (all).
+   * The phone stays visible as Disconnected for this plugin session.
    * @param {string} id
    */
   async function disconnectDevice(id) {
@@ -1152,11 +1290,11 @@ function createState(env) {
     const snap = state.snapshot;
     const all = snap && Array.isArray(snap.all) ? snap.all : [];
     const dev = all.find((d) => d && d.id === id);
-    if (!dev || dev.kind !== "phone" || dev.transport !== "wifi" || !isValidSerial(dev.serial)) {
+    if (!dev || dev.remembered || dev.kind !== "phone" || dev.transport !== "wifi" || !isValidSerial(dev.serial)) {
       Toast.Error(t("toast.adbDisconnectFailed.title"), t("panel.device.disconnectUnavailable"));
       return;
     }
-    const endpoint = parseAdbHostPort(dev.serial);
+    const endpoint = parseAdbHostPort(dev.serial) || dev.endpoint || "";
     state.wifi.connectMessage = "";
     state.wifi.connectError = "";
     state.wifi.disconnecting = true;
@@ -1170,6 +1308,7 @@ function createState(env) {
         Toast.Error(t("toast.adbDisconnectFailed.title"), detail);
         return;
       }
+      rememberWirelessDevice(dev, endpoint);
       Toast.Success(
         t("toast.adbDisconnected.title"),
         endpoint ? dev.serial : t("toast.adbDisconnectedAll.desc")
@@ -1524,6 +1663,7 @@ function createState(env) {
     toggleWireless,
     pairWireless,
     connectWireless,
+    connectDevice,
     disconnectDevice,
     screenPointerDown,
     screenPointerMove,

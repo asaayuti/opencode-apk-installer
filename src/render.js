@@ -6,7 +6,7 @@ const ui = require("@opencode/ui");
 const { PLUGIN_VERSION } = require("./version");
 
 // Bumped when the rendered layout changes so Desktop invalidates memoized panel trees.
-const RENDER_REVISION = 12;
+const RENDER_REVISION = 13;
 
 /**
  * @param {any} I18n
@@ -271,6 +271,9 @@ function deviceStateLabel(env, dev) {
   if (dev.kind === "waydroid" && dev.containerFrozen) {
     return { label: t("panel.state.frozen"), color: "status-warning" };
   }
+  if (dev.remembered || dev.state === "disconnected") {
+    return { label: t("panel.state.disconnected"), color: "status-warning" };
+  }
   if (dev.running) return { label: t("panel.state.ready"), color: "status-success" };
   if (dev.state === "no-adb") return { label: t("panel.state.noAdb"), color: "status-warning" };
   if (dev.state === "unauthorized") return { label: t("panel.state.unauthorized"), color: "status-warning" };
@@ -289,7 +292,8 @@ function deviceDetail(env, dev) {
   if (dev.kind === "phone") {
     const parts = [t("panel.kind.phone")];
     if (dev.transport) parts.push(t("panel.transport." + dev.transport));
-    if (dev.serial) parts.push(dev.serial);
+    if (dev.remembered && dev.endpoint) parts.push(dev.endpoint);
+    else if (dev.serial) parts.push(dev.serial);
     return parts.join(" · ");
   }
   if (dev.kind === "emulator") {
@@ -317,10 +321,16 @@ function deviceRow(env, view, dev, compact) {
   const current = env.state.selectedDevice();
   const selected = !!(current && current.id === dev.id);
   const stateLabel = deviceStateLabel(env, dev);
+  const remembered = !!dev.remembered;
   const canDisconnect =
-    dev.kind === "phone" && dev.transport === "wifi" && typeof dev.serial === "string" && dev.serial.length > 0;
+    !remembered &&
+    dev.kind === "phone" &&
+    dev.transport === "wifi" &&
+    typeof dev.serial === "string" &&
+    dev.serial.length > 0;
   const wifi = s.wifi || {};
   const disconnectBusy = !!(wifi.disconnecting && wifi.disconnectId === dev.id);
+  const rowConnectBusy = !!(wifi.connecting && wifi.connectId === dev.id);
   const actionsBusy = !!(wifi.connecting || wifi.disconnecting);
   const rowChildren = [
     ui.row(
@@ -359,7 +369,23 @@ function deviceRow(env, view, dev, compact) {
       ]
     ),
   ];
-  if (canDisconnect) {
+  if (remembered && dev.kind === "phone" && dev.transport === "wifi") {
+    rowChildren.push(
+      ui.button({
+        key: "connect-" + dev.id,
+        text: rowConnectBusy ? t("panel.wifi.connecting") : t("panel.device.connect"),
+        icon: "connect",
+        variant: "primary",
+        size: "small",
+        loading: rowConnectBusy,
+        disabled: actionsBusy,
+        help: t("panel.device.connectHelp", { name: dev.name }),
+        onPress: view.Handler(() => {
+          return env.state.connectDevice(dev.id);
+        }),
+      })
+    );
+  } else if (canDisconnect) {
     rowChildren.push(
       ui.button({
         key: "disconnect-" + dev.id,
@@ -502,7 +528,11 @@ function selectedDeviceCard(env, view, dev) {
     }
   } else if (dev.kind === "phone" && !dev.running) {
     notes.push(
-      dev.state === "unauthorized" ? t("panel.selected.unauthorized") : t("panel.selected.phoneOffline")
+      dev.state === "unauthorized"
+        ? t("panel.selected.unauthorized")
+        : dev.remembered || dev.state === "disconnected"
+          ? t("panel.selected.phoneDisconnected")
+          : t("panel.selected.phoneOffline")
     );
   }
   if (actions.length > 0) {
