@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url"
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, "..")
 const configPath = process.env.OPENCODE_CONFIG || path.join(os.homedir(), ".config", "opencode", "opencode.json")
-const remoteSpec = "github:asaayuti/opencode-device-installer"
+const remoteSpec = "github:asaayuti/opencode-apk-installer"
 const command = process.argv[2] || "status"
 
 function sameLocal(entry) {
@@ -75,7 +75,7 @@ try {
   if (command === "status") {
     const entry = currentEntry(parsed)
     if (!entry) {
-      console.log(`No opencode-device-installer entry found in ${configPath}`)
+      console.log(`No opencode-apk-installer entry found in ${configPath}`)
     } else if (isRemote(entry)) {
       console.log(`REMOTE  ${entry}`)
     } else {

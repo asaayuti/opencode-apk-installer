@@ -21,13 +21,13 @@ Ada dua cara memasang plugin ini di OpenCode Desktop.
 ### 1. Dari GitHub (pemakaian normal)
 
 ```sh
-opencode plugin add github:asaayuti/opencode-device-installer
+opencode plugin add github:asaayuti/opencode-apk-installer
 ```
 
 Atau ikuti branch `master` supaya bisa update:
 
 ```sh
-opencode plugin add github:asaayuti/opencode-device-installer#master
+opencode plugin add github:asaayuti/opencode-apk-installer#master
 ```
 
 Lalu reload OpenCode Desktop (`/reload` atau `opencode reload`). Saat pertama dimuat, klik **Enable** pada dialog izin plugin (`process` dan `server-write`).
@@ -41,16 +41,16 @@ opencode plugin list | grep device-installer
 Update / hapus:
 
 ```sh
-opencode plugin update github:asaayuti/opencode-device-installer
-opencode plugin remove github:asaayuti/opencode-device-installer
+opencode plugin update github:asaayuti/opencode-apk-installer
+opencode plugin remove github:asaayuti/opencode-apk-installer
 ```
 
-Catatan: checkout lokal ini belum punya remote GitHub; cara 1 baru bekerja setelah repo `asaayuti/opencode-device-installer` tersedia dan perubahan di-push.
+Catatan: checkout lokal ini belum punya remote GitHub; cara 1 baru bekerja setelah repo `asaayuti/opencode-apk-installer` tersedia dan perubahan di-push.
 
 ### 2. Dari checkout lokal (khusus development)
 
 ```sh
-cd /home/sayuti/Documents/projects/opencode-device-installer
+cd /home/sayuti/Documents/projects/opencode-apk-installer
 node scripts/dev-local.mjs status
 node scripts/dev-local.mjs local
 opencode reload
@@ -101,7 +101,7 @@ Target terpilih disimpan di store `selection` (global) dan dicoba dipertahankan 
 ## Pengembangan
 
 ```sh
-cd /home/sayuti/Documents/projects/opencode-device-installer
+cd /home/sayuti/Documents/projects/opencode-apk-installer
 npm run bundle  # bangun init.js dari src/ + tanam versi
 npm run check   # syntax check + bundle --check + 42 unit/smoke test (node:test)
 ```

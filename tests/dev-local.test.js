@@ -9,7 +9,7 @@ const { spawnSync } = require("node:child_process");
 
 const root = path.resolve(__dirname, "..");
 const script = path.join(root, "scripts", "dev-local.mjs");
-const remoteSpec = "github:asaayuti/opencode-device-installer";
+const remoteSpec = "github:asaayuti/opencode-apk-installer";
 
 function run(configPath, command) {
   return spawnSync(process.execPath, [script, command], {
@@ -30,7 +30,7 @@ test("dev-local switches the plugin source between remote and local checkout", (
 
   let res = run(configPath, "status");
   assert.equal(res.status, 0);
-  assert.match(res.stdout, /REMOTE\s+github:asaayuti\/opencode-device-installer/);
+  assert.match(res.stdout, /REMOTE\s+github:asaayuti\/opencode-apk-installer/);
 
   res = run(configPath, "local");
   assert.equal(res.status, 0, res.stderr);
@@ -65,7 +65,7 @@ test("dev-local adds the plugin when no entry exists and rejects unknown command
 
   let res = run(configPath, "status");
   assert.equal(res.status, 0);
-  assert.match(res.stdout, /No opencode-device-installer entry found/);
+  assert.match(res.stdout, /No opencode-apk-installer entry found/);
 
   res = run(configPath, "nope");
   assert.equal(res.status, 1);

@@ -6,7 +6,7 @@ entry = "init.js"
 description = "Pick a phone, Waydroid, or Android Emulator, then install and launch an APK directly on the selected device from the composer."
 license = "MIT"
 authors = ["Ahmad Sayuti"]
-homepage = "https://github.com/asaayuti/opencode-device-installer"
+homepage = "https://github.com/asaayuti/opencode-apk-installer"
 capabilities = ["process", "server-write"]
 
 [[stores]]

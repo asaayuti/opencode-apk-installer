@@ -1,5 +1,5 @@
 {
-  "name": "opencode-device-installer",
+  "name": "opencode-apk-installer",
   "version": "0.1.1",
   "description": "OpenCode Desktop plugin: pick a phone, Waydroid, or Android Emulator, then install and launch an APK directly on the selected device from the composer.",
   "type": "commonjs",
@@ -24,11 +24,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/asaayuti/opencode-device-installer.git"
+    "url": "git+https://github.com/asaayuti/opencode-apk-installer.git"
   },
-  "homepage": "https://github.com/asaayuti/opencode-device-installer#readme",
+  "homepage": "https://github.com/asaayuti/opencode-apk-installer#readme",
   "bugs": {
-    "url": "https://github.com/asaayuti/opencode-device-installer/issues"
+    "url": "https://github.com/asaayuti/opencode-apk-installer/issues"
   },
   "keywords": [
     "opencode",
